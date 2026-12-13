@@ -110,19 +110,19 @@ try{
  eq([header1.height,header1.width],[header0.height,header0.width],'The header keeps its size: the page itself never zooms');
  eq(await page.evaluate(()=>visualViewport.scale),1,'No page zoom');
  eq(await page.locator('#reader-zoom-toggle').textContent(),`${Math.round(z2.zoom*100)}%`,'The % readout follows the canvas');
- // Fit returns to the fitted view; Back returns to the zoom before it, then goes away.
+ // Fit returns to the fitted view (uncapped Fit width); Back returns to the zoom before it, then goes away.
  await page.locator('#reader-fit').click();
- const savedFit={zoom:1,x:Math.round((stage.width-1000)/2),y:Math.round((stage.height-720)/2)};
- eq(await plane(),savedFit,'Fit returns to the fitted saved-size view');
+ const savedFit={zoom:stage.width/1000,x:0,y:0};
+ const fitNow=await plane();ok(Math.abs(fitNow.zoom-savedFit.zoom)<1e-4&&fitNow.x===0&&fitNow.y===0,`Fit returns to the fitted saved-size view: ${JSON.stringify(fitNow)}`);
  ok(await page.locator('#reader-view-back').isVisible(),'Back appears after a fit');
  await page.locator('#reader-view-back').click();await page.waitForTimeout(40);
  const back=await plane();ok(Math.abs(back.zoom-z2.zoom)<1e-6&&Math.abs(back.x-z2.x)<1,'Back restores the view before the fit (instantly with reduced motion)');
  ok(await page.locator('#reader-view-back').isHidden(),'Back goes away once used');
  eq(await page.locator('#reader-window').getAttribute('data-size'),'fill','Zooming kept the page filled (⌘+), and Back returns to it');
  await page.locator('#reader-stage').focus();await page.keyboard.press('f');
- eq((await plane()).zoom,1,'F fits too');
+ ok(Math.abs((await plane()).zoom-stage.width/1000)<1e-4,'F fits too');
  await page.keyboard.press('Shift+Digit0');eq((await plane()).zoom,1,'Shift-0 is 100%');
- await page.keyboard.press('=');ok((await plane()).zoom>1.2,'+ zooms in');await page.keyboard.press('Shift+Digit1');eq((await plane()).zoom,1,'Shift-1 fits');
+ await page.keyboard.press('=');ok((await plane()).zoom>1.15,'+ zooms in to Fit page stop');await page.keyboard.press('=');ok((await plane()).zoom>1.2,'+ continues past it');await page.keyboard.press('Shift+Digit1');ok(Math.abs((await plane()).zoom-stage.width/1000)<1e-4,'Shift-1 fits');
 
  // (3) The path: hover (after a delay) shows where you are and the neighbours; leaving closes it; click pins.
  await page.locator('#reader-path').hover();

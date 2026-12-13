@@ -246,7 +246,9 @@ browser's ⌘+ / ⌘− (25%–500%): the page lays out at the window divided by
 reflows, still filling the window and scrolling itself to every edge; ⇧0 returns it to
 100%. Fit (F) leaves Fill for the saved preview viewport (1000 × 720 when
 unspecified), and Back returns to the filled zoom; **Fill** beside Fit in the pill, or
-Fill the window in the % menu, returns at 100%. Fit never goes past 100%. Pages and
+Fill the window in the % menu, returns at 100%. Opening an item never magnifies small
+media past 100%, while **Fit width** (⇧1) and **Fit page** (⇧2) scale to fill the
+stage width or window (including past 100%; ⇧0 returns to 100%). Pages and
 documents open at **Fit width**, their full width in view from the top, with the rest a
 scroll or pan away. Images open width first: at Fit width, unless **Fit page** (all of it
 in view) would show it at 75% or more of Fit width's scale, so little is lost by showing

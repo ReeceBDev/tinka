@@ -82,9 +82,9 @@ try{
  eq(await page.locator('#reader-zoom-toggle').textContent(),'100%','The readout says 100%');
  await page.screenshot({path:path.join(evidence,'reader-fill-1920.png')});
 
- // (2) One click on Fit gives the 1.4 saved-size surface (1000 × 720 when unspecified); one click on Fill returns.
+ // (2) One click on Fit gives the 1.4 saved-size surface (1000 × 720 when unspecified), fitted to its width; one click on Fill returns.
  await page.locator('#reader-fit').click();await frames();
- eq([await mode(),await size(),await plane()],['fit',[1000,720],{zoom:1,x:Math.round((stage[0]-1000)/2),y:Math.round((stage[1]-720)/2)}],'Fit shows the saved viewport, centered at 100%');
+ eq([await mode(),await size(),await plane()],['fit',[1000,720],{zoom:stage[0]/1000,x:0,y:0}],'Fit shows the saved viewport, fitted to stage width');
  eq(await laidOut(),[1000,720],'At the saved size the page lays out at 1000 × 720');
  eq(await pressed(),['false','false'],'Fill is off at the saved size');
  await page.screenshot({path:path.join(evidence,'reader-fit-1920.png')});

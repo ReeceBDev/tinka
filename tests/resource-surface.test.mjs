@@ -65,9 +65,9 @@ test('A magnified window pans only while it overflows the stage that way', () =>
   canvas.view = {zoom:.5, x:262, y:223};
   assert.equal(canvas.canPan(0, -100), false, 'A window smaller than the stage stays centered');
 });
-test('Fit width fills a page to its width from the top; Fit page frames all of it; neither passes 100%', () => {
+test('Explicit Fit width fills to stage width and Fit page frames the whole surface, scaling past 100%', () => {
   // `fitChoice` is the fit in use (as chosen from the % menu), whatever the default.
-  const fitted = (fitChoice, w, h, area = {width:1440, height:948}) => Object.assign(Object.create(ReaderCanvas.prototype), {fill:false, fitMode:'page', fitChoice, area:() => area, sheet:{offsetWidth:w, offsetHeight:h}}).fittedView();
+  const fitted = (fitChoice, w, h, area = {width:1440, height:948}, opts) => Object.assign(Object.create(ReaderCanvas.prototype), {fill:false, fitMode:'page', fitChoice, area:() => area, sheet:{offsetWidth:w, offsetHeight:h}}).fittedView(opts);
   // A tall page saved at 1440 × 6000 reads at 100% from its top, instead of 15.8% whole.
   assert.deepEqual(fitted('width', 1440, 6000), {zoom:1, x:0, y:0});
   assert.ok(Math.abs(fitted('page', 1440, 6000).zoom - 948/6000) < 1e-9);
@@ -76,9 +76,18 @@ test('Fit width fills a page to its width from the top; Fit page frames all of i
   assert.ok(Math.abs(chart.zoom - 1440/2360) < 1e-9);
   assert.deepEqual([chart.x, chart.y], [0, 0]);
   assert.ok(Math.abs(fitted('page', 2360, 1822).zoom - 948/1822) < 1e-9);
-  // Something that fits either way is centered, and small content never magnifies.
-  assert.deepEqual(fitted('width', 1000, 720), {zoom:1, x:220, y:114});
-  assert.deepEqual(fitted('width', 1000, 720), fitted('page', 1000, 720));
+  // A surface smaller than the stage scales past 100% on explicit Fit width / Fit page.
+  const card = fitted('width', 1160, 880, {width:1920, height:1024});
+  assert.ok(Math.abs(card.zoom - 1920/1160) < 1e-9);
+  assert.deepEqual([card.x, card.y], [0, 0]);
+  const cardPage = fitted('page', 1160, 880, {width:1920, height:1024});
+  assert.ok(Math.abs(cardPage.zoom - 1024/880) < 1e-9);
+  assert.deepEqual([cardPage.x, cardPage.y], [Math.round((1920 - 1160 * 1024 / 880) / 2), 0]);
+  // Resting/auto-open caps at 100% and centers smaller surfaces.
+  assert.deepEqual(fitted('width', 1000, 720, undefined, {maxZoom:1}), {zoom:1, x:220, y:114});
+  // Something matching the stage aspect fits identically either way.
+  assert.deepEqual(fitted('width', 1440, 948), {zoom:1, x:0, y:0});
+  assert.deepEqual(fitted('width', 1440, 948), fitted('page', 1440, 948));
   // Wide, short content is width-bound in both modes; on a phone the fitted chart is short enough to center.
   assert.deepEqual(fitted('width', 3000, 600), fitted('page', 3000, 600));
   const phone = fitted('width', 2360, 1822, {width:390, height:700});
@@ -100,10 +109,11 @@ test('The default fit follows the kind, and for media its shape (width first); a
   // the stage that is not page-like and tall (a phone screenshot at a desktop window).
   for (const [w, h] of [[4032, 3024], [1920, 1080], [3200, 900], [96, 96], [1179, 2556], [1080, 2400]]) assert.equal(shapeFit(desk, w, h), 'page', `${w} × ${h} stays Fit page`);
   for (const [w, h] of [[1600, 1260], [1179, 2556]]) assert.equal(shapeFit(room, w, h), 'page', `${w} × ${h} stays Fit page at 1440 × 948`);
-  // A narrow very tall page (narrower than the stage) still reads from its top at 100%, as in 1.16.
+  // A narrow very tall page (narrower than the stage) auto-opens at 100% from its top, and scales up on explicit Fit width.
   const narrow = canvas('page', 1000, 6000, {width:1920, height:1032});
   assert.equal(narrow.defaultFit(), 'width');
-  assert.deepEqual(narrow.fittedView(), {zoom:1, x:460, y:0});
+  assert.deepEqual(narrow.fittedView({maxZoom:1}), {zoom:1, x:460, y:0});
+  assert.deepEqual(narrow.fittedView(), {zoom:1.92, x:0, y:0});
   // A small tall image that nearly fits shows whole; one that does not reads from its top at 100%.
   assert.equal(shapeFit(room, 300, 900), 'page');
   assert.equal(shapeFit(room, 600, 2400), 'width');
@@ -140,12 +150,76 @@ test('The pill names the fit in use and switches to the other; F does the same',
   assert.equal(tile.fitInUse(), null);
   tile.toggleFit();
   assert.equal(tile.fitInUse(), 'width');
-  // Where both fits are the same, the pill stays put.
+  // Where both fits are the same (e.g. a stage-sized PDF/video), the pill stays put.
+  const same = live(1440, 848);
+  same.rest();
+  assert.deepEqual([same.sameFits(), same.fitInUse(), same.toggleFit()], [true, 'page', false]);
+  // Small/narrow media auto-open capped at 100% with fitInUse() === null, and explicit fit scales up cleanly.
   const icon = live(96, 96);
   icon.rest();
-  assert.deepEqual([icon.sameFits(), icon.fitInUse(), icon.toggleFit()], [true, 'page', false]);
+  assert.deepEqual([icon.view.zoom, icon.sameFits(), icon.fitInUse()], [1, false, null]);
+  assert.equal(icon.toggleFit(), true);
+  assert.equal(icon.fitInUse(), 'page');
+  assert.ok(Math.abs(icon.view.zoom - 848 / 96) < 1e-9);
+  assert.equal(icon.toggleFit(), true);
+  assert.deepEqual([icon.fitInUse(), icon.view.zoom], ['width', 10]);
+  // A tall narrow phone screenshot (390 × 1200) opens capped <= 100% and scales up on Fit width.
+  const phoneShot = live(390, 1200, {width:1440, height:948});
+  phoneShot.rest();
+  assert.ok(Math.abs(phoneShot.view.zoom - 948 / 1200) < 1e-9);
+  assert.equal(phoneShot.fitInUse(), 'page');
+  assert.equal(phoneShot.toggleFit(), true);
+  assert.equal(phoneShot.fitInUse(), 'width');
+  assert.ok(Math.abs(phoneShot.view.zoom - 1440 / 390) < 1e-9);
+  // A narrow tall image (1000 × 6000 in 1920 × 1032) auto-opens at 100% with fitInUse() === null.
+  const narrowTall = live(1000, 6000, {width:1920, height:1032});
+  narrowTall.rest();
+  assert.deepEqual([narrowTall.view.zoom, narrowTall.fitInUse()], [1, null]);
+  assert.equal(narrowTall.toggleFit(), true);
+  assert.deepEqual([narrowTall.fitInUse(), narrowTall.view.zoom], ['width', 1.92]);
   // A filled page has no fit in use.
   assert.equal(live(1000, 720, undefined, {fill:true}).fitInUse(), null);
+});
+test('Fill to Fit width on a fixed-viewport HTML card scales past 100% and resizes uncapped until next item', () => {
+  let area = {width:1920, height:1024};
+  const sheet = {offsetWidth:1920, offsetHeight:1024};
+  const card = Object.assign(Object.create(ReaderCanvas.prototype), {
+    fill:true, fitMode:'width', fitChoice:null, fitted:true, fitMaxZoom:1, view:{zoom:1, x:0, y:0},
+    glide:0, backView:null, resourceSize:{width:1160, height:880},
+    area:() => area, sheet, stage:{clientWidth:1920, clientHeight:1024, style:{setProperty(){}}, dataset:{}},
+    plane:{style:{}}, onChange(){}, onBack(){}, stopGlide(){},
+    onLeaveFill:() => { sheet.offsetWidth = 1160; sheet.offsetHeight = 880; },
+    fitSize:() => card.fill ? {width:area.width, height:area.height} : {width:1160, height:880},
+  });
+  assert.equal(card.fitInUse(), null);
+  assert.equal(card.toggleFit(), true);
+  assert.equal(card.fill, false);
+  assert.equal(card.fitInUse(), 'width');
+  assert.ok(Math.abs(card.view.zoom - 1920 / 1160) < 1e-9);
+  assert.deepEqual([card.view.x, card.view.y], [0, 0]);
+  // Resizing the stage (e.g. toggling Notes) preserves the uncapped explicit Fit width.
+  area = {width:1600, height:1024};
+  card.resize();
+  assert.equal(card.fitInUse(), 'width');
+  assert.ok(Math.abs(card.view.zoom - 1600 / 1160) < 1e-9);
+  // Toggling switches to uncapped Fit page; zooming to 100% clears fitInUse().
+  assert.equal(card.toggleFit(), true);
+  assert.equal(card.fitInUse(), 'page');
+  assert.ok(Math.abs(card.view.zoom - 1024 / 880) < 1e-9);
+  card.zoomTo(1);
+  assert.deepEqual([card.view.zoom, card.fitInUse()], [1, null]);
+  // Step zoom stops cleanly on uncapped Fit page and Fit width.
+  card.stepZoom(1);
+  assert.ok(Math.abs(card.view.zoom - 1024 / 880) < 1e-9);
+  assert.equal(card.fitInUse(), 'page');
+  card.stepZoom(1);
+  assert.ok(Math.abs(card.view.zoom - 1600 / 1160) < 1e-9);
+  assert.equal(card.fitInUse(), 'width');
+  // Switching to a new item resets the auto-open 100% cap.
+  card.setFitMode('page');
+  sheet.offsetWidth = 96; sheet.offsetHeight = 96;
+  card.rest();
+  assert.deepEqual([card.view.zoom, card.fitInUse()], [1, null]);
 });
 test('− and + stop on Fit width and Fit page when a 1.25× step would pass them', () => {
   const tile = live(2344, 4833), width = 1440/2344, page = 848/4833;

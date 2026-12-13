@@ -520,7 +520,11 @@ browser view only: nothing is stored and no metadata changes.
 On the saved-size surface HTML uses the placement's authored `presentation.viewport`
 (1000×720 when omitted). An image uses its decoded natural dimensions, bounded to
 16384 per side while keeping its aspect ratio; images, PDFs, documents and other
-kinds have no Fill. Fit never magnifies past 100% and opens by kind and shape. HTML,
+kinds have no Fill. Initial opening never magnifies past 100% and opens by kind and
+shape, while explicit Fit width (⇧1) and Fit page (⇧2) scale to fill the stage width
+or page (bounded only by the canvas zoom range, including past 100%; when initial
+opening caps at 100% below an uncapped fit, neither fit is marked active, and ⇧0 zooms
+to 100%). HTML,
 Markdown, notes, text and links open at **Fit width**: the surface's width fills the
 stage, and a surface taller than the stage starts at its top, with the rest a pan or
 native scroll away. Images and other media open width first: at Fit width, unless

@@ -633,7 +633,7 @@ const readerCanvas = new ReaderCanvas(readerStage, $('reader-plane'), $('reader-
     if (readerInfo.hidden || innerWidth <= 720) return 0;
     return Math.max(0, readerStage.getBoundingClientRect().right - readerInfo.getBoundingClientRect().left + 8);
   },
-  onLeaveFill: () => setReaderSize('fit'),
+  onLeaveFill: () => setReaderSize('fit', { rest: false }),
   onReturnFill: () => setReaderSize('fill'),
 });
 const readerResource = new ReaderResourceSurface($('active-reader'), {
@@ -695,7 +695,7 @@ function renderFitControls() {
   if (icon.dataset.fit !== shown) { icon.innerHTML = FIT_ICONS[shown]; icon.dataset.fit = shown; }
   const title = readerView.size === 'fill'
     ? `Show it at its saved size, ${shown === 'width' ? 'fitted to the width' : 'all of it in view'} (F)`
-    : !used ? `Back to ${FIT_NAMES[shown]} (${pct(shown)}) (F)`
+    : !used ? `${readerCanvas.fitted ? FIT_NAMES[shown] : `Back to ${FIT_NAMES[shown]}`} (${pct(shown)}) (F)`
       : same ? `Showing ${FIT_NAMES[used]} (${pct(used)}); width and page are the same here (F)`
         : `Showing ${FIT_NAMES[used]} (${pct(used)}) · click for ${FIT_NAMES[to]} (${pct(to)}) (F)`;
   if (fit.title !== title) fit.title = title;
@@ -733,7 +733,7 @@ function renderSizeControls() {
   $('reader-zoom-toggle').title = `Zoom and view · Window: ${SIZE_NAMES[size]}${size === 'custom' ? ` ${customText}` : ''}${variant ? ` · Version: ${variant.name}` : ''}`;
 }
 
-function setReaderSize(size) {
+function setReaderSize(size, { rest = true } = {}) {
   const viewer = $('reader-window');
   readerView.size = SIZE_NAMES[size] && (size !== 'fill' || readerFillable()) ? size : 'fit';
   readerCanvas.setFill(readerView.size === 'fill');
@@ -745,7 +745,7 @@ function setReaderSize(size) {
   viewer.title = ['fit', 'fill'].includes(readerView.size) ? 'Resource surface' : 'Drag the lower-right corner to resize';
   renderSizeControls();
   // A new window size shows whole again (Fill at 100%); canvas zoom never reflows a fixed size.
-  if (dialog.open) readerCanvas.rest();
+  if (dialog.open && rest) readerCanvas.rest();
 }
 
 function setTheme(theme, send = true) {

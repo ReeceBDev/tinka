@@ -42,6 +42,8 @@ try{
  // A one-page document rendered to a tall image, at the shape that opened at 13% in 1.15.
  await writeFile(path.join(assets,'tall-page.png'),png(2344,6441));
  await writeFile(path.join(assets,'tall.html'),'<!doctype html><meta charset="utf-8"><style>html,body{margin:0}main{box-sizing:border-box;height:6000px;padding:32px;background:linear-gradient(#dce8d4,#faf7ee)}</style><main><h1>Tall page</h1></main>');
+ await writeFile(path.join(assets,'card.html'),'<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;font:20px system-ui;background:#f3efe4;color:#273022}.card{box-sizing:border-box;width:1160px;height:880px;padding:40px;display:grid;grid-template-rows:auto 1fr auto;gap:24px;border:4px solid #536044;background:linear-gradient(135deg,#faf7ee,#e7edd9)}.cols{display:grid;grid-template-columns:1fr 1fr;gap:24px}.box{padding:24px;border-radius:12px;background:#fff;border:1px solid #c9d2bd}</style><div class="card"><header><h1>1160 × 880 Design Card</h1></header><div class="cols"><div class="box">Left specification column — spans edge-to-edge on Fit width.</div><div class="box">Right preview column — no side margins on 1920px stage.</div></div><footer>Fixed viewport 1160 × 880</footer></div>');
+ await writeFile(path.join(assets,'narrow.png'),png(390,800));
  await op('updateWorkspace',{patch:{resourceRoots:{assets:{path:'../assets'}}}});
  await op('createBoard',{id:'surfaces',title:'Resource surfaces'});
  const content=(kind,p)=>({kind,resource:{rootId:'assets',path:p}});
@@ -50,6 +52,8 @@ try{
  const single=await op('createItem',{boardId:'surfaces',item:{title:'Responsive',content:content('html','single.html')},placement:{x:3500,y:0}});
  const tall=await op('createItem',{boardId:'surfaces',item:{title:'Tall page',content:content('html','tall.html')},placement:{x:4500,y:0,width:388,height:1700,presentation:{mode:'panel',viewport:{width:1440,height:6000}}}});
  const tallImage=await op('createItem',{boardId:'surfaces',item:{title:'Tall page image',content:content('image','tall-page.png')},placement:{x:6000,y:0,width:1200,height:3274,presentation:{mode:'panel',viewport:{width:2344,height:6441}}}});
+ const fixedCard=await op('createItem',{boardId:'surfaces',item:{title:'Fixed 1160 card',content:content('html','card.html')},placement:{x:7400,y:0,width:1188,height:934,presentation:{mode:'panel',viewport:{width:1160,height:880}}}});
+ const narrowImage=await op('createItem',{boardId:'surfaces',item:{title:'Narrow image',content:content('image','narrow.png')},placement:{x:8700,y:0}});
  const before=await getBoardSnapshot(config,'surfaces');
  server=await listen(config,{port:0});const base=`http://127.0.0.1:${server.address().port}`;
  browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_EXECUTABLE?{executablePath:process.env.CHROMIUM_EXECUTABLE}:{})});
@@ -167,9 +171,46 @@ try{
  for(const width of [1920]){
   await page.setViewportSize({width,height:1080});await chooseFit('width');await page.waitForTimeout(60);
   const s=await page.locator('#reader-stage').boundingBox(),v=await plane();
-  eq([v.zoom,v.y],[1,0],`At ${width} the tall page stays at 100% from its top`);ok(Math.abs(v.x-(s.width-1440)/2)<1,`At ${width} it is centered across`);
+  ok(Math.abs(v.zoom-s.width/1440)<.001&&v.x===0&&v.y===0,`At ${width} explicit Fit width scales past 100% to fill stage width from top: ${JSON.stringify(v)}`);
   await page.screenshot({path:path.join(evidence,`resource-tall-${width}.png`)});
  }
+ // Fixed-viewport 1160 × 880 HTML Tinka in a 1920 × 1080 stage: Fill -> Fit width scales past 100% edge-to-edge.
+ await page.setViewportSize({width:1920,height:1080});
+ await open(fixedCard.placementIds[0]);await inner().locator('h1').filter({hasText:'1160 × 880 Design Card'}).waitFor();
+ const cardStage=await page.locator('#reader-stage').boundingBox();
+ eq(await size(),[Math.round(cardStage.width),Math.round(cardStage.height)],'Fixed card opens in Fill');
+ await page.locator('#reader-fit').click();await page.waitForTimeout(60);
+ eq([await page.locator('#reader-window').getAttribute('data-size'),await size()],['fit',[1160,880]],'Clicking Fit width leaves Fill to the 1160 × 880 saved viewport');
+ const cardFitW=await plane(),cardBox=await page.locator('#reader-window').boundingBox();
+ ok(cardFitW.zoom>1.6&&Math.abs(cardFitW.zoom-cardStage.width/1160)<.001,`Fit width scales 1160 × 880 past 100% to fill stage width: ${cardFitW.zoom}`);
+ ok(Math.abs(cardBox.width-cardStage.width)<=1.5&&Math.abs(cardBox.x-cardStage.x)<=1.5,`Rendered card fills stage width edge-to-edge: ${JSON.stringify(cardBox)} vs ${JSON.stringify(cardStage)}`);
+ eq([await fitLabel(),await page.locator('#reader-fit').getAttribute('aria-pressed')],['Fit width','true'],'Pill shows Fit width active');
+ eq(await fitMenu(),[['Fit width⇧1','true'],['Fit page⇧2','false']],'% menu marks Fit width active');
+ if(process.env.TINKA_FIT_VERIFY_SHOT)await page.screenshot({path:process.env.TINKA_FIT_VERIFY_SHOT});
+ await page.screenshot({path:path.join(evidence,'resource-card-1160-fit-width-1920.png')});
+ await page.locator('#reader-fit').click();await page.waitForTimeout(40);
+ const cardFitP=await plane();
+ ok(Math.abs(cardFitP.zoom-Math.min(cardStage.width/1160,cardStage.height/880))<.001&&cardFitP.zoom>1,`Toggling switches to uncapped Fit page: ${cardFitP.zoom}`);
+ eq([await fitLabel(),await page.locator('#reader-fit').getAttribute('aria-pressed')],['Fit page','true'],'Pill shows Fit page active');
+ await page.keyboard.press('Shift+Digit0');await page.waitForTimeout(40);
+ eq((await plane()).zoom,1,'⇧0 zooms to actual 100%');
+ eq(await page.locator('#reader-fit').getAttribute('aria-pressed'),'false','At 100% below uncapped fits, Fit pill is not pressed');
+ await page.keyboard.press('Shift+Digit1');await page.waitForTimeout(40);
+ eq(await plane(),cardFitW,'⇧1 returns to uncapped Fit width');
+ // Narrow image (390 × 800) auto-opens at 100% (never blown up), neither fit active, and scales up on Fit page / Fit width.
+ await page.setViewportSize({width:1440,height:1000});
+ await open(narrowImage.placementIds[0]);await page.waitForFunction(()=>document.querySelector('#reader-window').offsetWidth===390);await inner().locator('.image-stage img').evaluate(img=>img.decode());
+ const narrowStage=await page.locator('#reader-stage').boundingBox(),narrowOpen=await plane();
+ eq(narrowOpen.zoom,1,'Narrow image auto-opens capped at 100% (not blown up)');
+ eq([await page.locator('#reader-fit').getAttribute('aria-pressed'),await fitMenu()],['false',[['Fit width⇧1','false'],['Fit page⇧2','false']]],'Neither fit is highlighted when auto-open caps below explicit fits');
+ await page.locator('#reader-fit').click();await page.waitForTimeout(40);
+ const narrowPage=await plane();
+ ok(Math.abs(narrowPage.zoom-narrowStage.height/800)<.001&&narrowPage.zoom>1,`Clicking Fit scales narrow image to Fit page past 100%: ${narrowPage.zoom}`);
+ eq([await fitLabel(),await page.locator('#reader-fit').getAttribute('aria-pressed')],['Fit page','true'],'Fit page is active');
+ await page.locator('#reader-fit').click();await page.waitForTimeout(40);
+ const narrowWidth=await plane();
+ ok(Math.abs(narrowWidth.zoom-narrowStage.width/390)<.001&&narrowWidth.zoom>3,`Toggling switches to Fit width past 100%: ${narrowWidth.zoom}`);
+ eq([await fitLabel(),await page.locator('#reader-fit').getAttribute('aria-pressed')],['Fit width','true'],'Fit width is active');
  await page.setViewportSize({width:1440,height:1000});
  await page.setViewportSize({width:390,height:844});await open(chart.placementIds[0]);await inner().locator('h1').waitFor();
  const smallStage=await page.locator('#reader-stage').boundingBox();eq(await size(),[Math.round(smallStage.width),Math.round(smallStage.height)],'A phone-width page fills its window too');
