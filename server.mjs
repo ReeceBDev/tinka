@@ -6,7 +6,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {boardResponse,discoverBoards,loadBoard,readNotes,writeNotes} from './lib/boards.mjs';
 import {loadConfig,publicConfig,VERSION,PORT_MIN,PORT_MAX,PORT_ATTEMPTS,portCandidates,savePort} from './lib/config.mjs';
-import {createLiveState,createWorkspaceLiveState} from './lib/live.mjs';
+import {buildWorkspaceLiveState,createLiveState,createWorkspaceLiveState} from './lib/live.mjs';
 import {createPushHub} from './lib/push.mjs';
 import {boardDirectory,existingInside,HttpError,safeRelative} from './lib/paths.mjs';
 import {readWorkspace,workspaceHeader,workspaceView,getBoardSnapshot,getItemSnapshot,boardExists,applyOperation,applyFileImport} from './lib/workspace.mjs';
@@ -123,9 +123,13 @@ async function sendFile(req,res,root,relative,{url=null}={}){
 
 export function createAppServer(config,{updates=createUpdateService(config)}={}){
   const live=new Map();
-  const push=createPushHub(config,{snapshot:async id=>{
-    const graph=await loadGraphBoard(config,id,{versionStacks:false});
-    return (graph?createWorkspaceLiveState(config,id,{cacheMs:0}):createLiveState(config,id,{cacheMs:0}))();
+  // Board reads take the workspace lock. Boards build concurrently, but their
+  // reads queue here, so they never crowd the lock against each other or writes.
+  let reading=Promise.resolve();
+  const push=createPushHub(config,{snapshot:async(id,memo)=>{
+    const read=reading.then(()=>loadGraphBoard(config,id));reading=read.catch(()=>{});
+    const graph=await read;
+    return graph?buildWorkspaceLiveState(config,id,{board:graph,memo}):createLiveState(config,id,{cacheMs:0})();
   }});
   const inbox=createInboxWaiter(config,{onPresence:value=>push.presence(value)});
   const server=http.createServer(async(req,res)=>{
