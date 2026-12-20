@@ -197,7 +197,7 @@ export class WorkspaceHome {
             cover = ws.boardCovers?.[b.id],
             selected = this.selected.has(i.id);
           const art = image
-            ? `<img src="${esc(image)}" alt="">`
+            ? `<img src="${esc(image)}" alt="" loading="lazy" decoding="async">`
             : !cover?.tiles?.length && !b.itemCount
               ? '<span class="board-empty">Empty board</span>'
               : coverMarkup(cover, b.id);
