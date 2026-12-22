@@ -445,7 +445,8 @@ events refresh all subscribed board channels. fs.watch remains best effort.
 Failed watcher/snapshot paths use
 bounded 1.5–30s retries and visible reconnecting state. No routine browser polling,
 healthy periodic body rescans, persisted event log, remote collaboration or
-account authentication is implied. Pending updates defer through gestures and
+account authentication is implied. Pending updates defer through gestures, open editors
+(not the comment card, which updates in place around its composer) and
 writes, preserve review drafts and mounted previews, and offer active-source
 reload; before an in-place backend swap stops the server, `/api/events` broadcasts `event: updating` so open tabs and Markdown iframes hold writes without `"Reconnecting…"` flicker. Closing the last stream releases watchers/timers; server shutdown ends
 streams. Existing JSON/tool reads remain supported.

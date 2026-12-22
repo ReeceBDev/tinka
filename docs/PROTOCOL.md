@@ -1001,7 +1001,12 @@ local and may restart. Before an in-place update stops the server, the hub emits
 hold and idempotently retry writes across the swap without showing transient
 `"Reconnecting…"` flicker. Remote reconciliation preserves review drafts, defers
 through active pointers/editing/writes and retains keyed media; changed active
-content offers reload. Source change notifications do not authorize replacing an
+content offers reload. The open comment card is the exception among editors: it is outside
+the board, so typing in it holds nothing. The board refreshes, then the card takes the
+thread's new state in place, keeping its composer or message edit, caret, focus and reading
+position; a press on the card finishes first. A message edit is still guarded by the
+version it started from. A Grid sorted by Last changed keeps its order, new cards last,
+until the card closes. Source change notifications do not authorize replacing an
 active reader or saving its draft. Independent project instances retain separate
 hubs and config namespaces. No account service, registry or scheduler is added.
 

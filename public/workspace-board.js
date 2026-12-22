@@ -719,10 +719,12 @@ export class WorkspaceBoard {
     if (this.feedback) await this.feedback.reload();
     await this.commentPins?.reload();
   }
+  // Typing in the open comment card holds nothing: it is outside the board and updates itself in place.
   liveBlocked() {
+    const focused = document.activeElement;
     return !!(this.documentEditing || this.pointerGesture || this.decorationGesture || this.decorationCommitting || this.moveCommitting || this.movePending ||
       this.whiteboard?.editing || this.whiteboard?.finishing || this.client.pendingWrites || this.historyBusy || this.history?.busy || this.pasteBusy || this.saving ||
-      document.activeElement?.closest("input,textarea,select,[contenteditable]") || document.querySelector("dialog.workspace-dialog[open]"));
+      focused?.closest("input,textarea,select,[contenteditable]") && !focused.closest(".ct-card") || document.querySelector("dialog.workspace-dialog[open]"));
   }
   structuralSource(snapshot = this.snapshot) {
     // The displayed board wins over graph/catalog records. Graph data supplies
@@ -834,11 +836,11 @@ export class WorkspaceBoard {
       for (const el of $("world").querySelectorAll(`.workspace-card[data-placement="${CSS.escape(id)}"] [data-age-base]`)) el.setAttribute("aria-label", el.dataset.ageBase + dated);
     }
   }
-  // Last changed follows new dates, but nothing moves under an open menu, editor or drag; it waits for that to end.
+  // Last changed follows new dates, but nothing moves under an open menu, editor, comment card or drag; it waits for that to end.
   settleGrid() {
     clearTimeout(this.gridTimer);
     if (!this.gridStale) return;
-    const open = this.liveBlocked() || document.querySelector("dialog[open]") || [...document.querySelectorAll(".tk-menu")].some(menu => menu.getClientRects().length);
+    const open = this.liveBlocked() || document.querySelector("dialog[open],.ct-card") || [...document.querySelectorAll(".tk-menu")].some(menu => menu.getClientRects().length);
     if (open) this.gridTimer = setTimeout(() => this.settleGrid(), 300);
     else this.rebuild();
   }
@@ -1627,6 +1629,16 @@ export class WorkspaceBoard {
     if (this.gridSort === "changed") return newestBoardsFirst(entries, c => this.changedOf(c.graphItem)?.at);
     return newestBoardsFirst(entries, c => this.snapshot.childBoardCreatedAt?.[c.graphItem.childBoardId], c => !!c.graphItem.childBoardId);
   }
+  // Under an open comment card, Last changed keeps the cards where they are and adds new ones at the
+  // end; settleGrid puts them in order once the card closes.
+  heldGridOrder(entries) {
+    const sorted = this.gridOrder(entries);
+    if (this.gridSort !== "changed" || !document.querySelector(".ct-card")) return sorted;
+    const shown = new Map([...$("world").querySelectorAll(".workspace-grid-round .workspace-card")].map((card, index) => [card.dataset.placement, index]));
+    const at = c => shown.get(c.placement.id) ?? shown.size, held = [...sorted].sort((a, b) => at(a) - at(b));
+    if (held.some((c, index) => c !== sorted[index])) this.gridStale = true;
+    return held;
+  }
   setGridSort(sort) {
     if (!["changed", "name", "board"].includes(sort) || sort === this.gridSort) return;
     this.gridSort = sort;
@@ -1745,7 +1757,7 @@ export class WorkspaceBoard {
           title: "On this board",
         };
         const sorter = id === groups.keys().next().value ? `<div class="tk-seg workspace-grid-sort" role="group" aria-label="Sort this Grid">${[["changed", "Last changed"], ["name", "Name"], ["board", "Board order"]].map(([key, label]) => `<button type="button" data-grid-sort="${key}" aria-pressed="${this.gridSort === key}">${label}</button>`).join("")}</div>` : "";
-        return `<section class="workspace-grid-round" data-round="${esc(id)}"><header><p class="workspace-eyebrow">${r.number ? "ROUND " + esc(r.number) : "ITEMS"}${r.date ? " · " + esc(r.date) : ""}</p><h2>${esc(r.title || "Exploration")}</h2>${r.description ? `<p>${esc(r.description)}</p>` : ""}${sorter}</header><div class="workspace-cards">${this.gridOrder(entries).map(renderCard).join("")}</div></section>`;
+        return `<section class="workspace-grid-round" data-round="${esc(id)}"><header><p class="workspace-eyebrow">${r.number ? "ROUND " + esc(r.number) : "ITEMS"}${r.date ? " · " + esc(r.date) : ""}</p><h2>${esc(r.title || "Exploration")}</h2>${r.description ? `<p>${esc(r.description)}</p>` : ""}${sorter}</header><div class="workspace-cards">${this.heldGridOrder(entries).map(renderCard).join("")}</div></section>`;
       })
       .join("");
     // On Canvas, stickies, shapes, text, regions and arrows also make a board non-empty.
@@ -1777,6 +1789,7 @@ export class WorkspaceBoard {
     this.syncAges();
     this.positionContext();
     this.syncGeometry();
+    this.settleGrid();
   }
   reconcile(parent, markup) {
     const template = document.createElement("template");

@@ -1664,9 +1664,10 @@ let pendingLiveSnapshot=null,liveManifestPending=false,liveDraining=false;
 function liveBlocked(){
   const focused=document.activeElement;
   // Legacy board notes already preserve their exact value and selection during
-  // keyed manifest reconciliation. Other editors retain deferred refresh.
+  // keyed manifest reconciliation. The open comment card is outside the board and
+  // updates itself in place. Other editors retain deferred refresh.
   const legacyNote=!graph&&focused?.matches('textarea[data-note]')&&world.contains(focused);
-  const editing=focused?.closest?.('textarea,input,select,[contenteditable]')&&!legacyNote&&!focused?.closest('.tile-notes');
+  const editing=focused?.closest?.('textarea,input,select,[contenteditable]')&&!legacyNote&&!focused?.closest('.tile-notes,.ct-card');
   return !!(pointers.size||graph?.liveBlocked?.()||graph?.pointerGesture||graph?.decorationGesture||graph?.moveCommitting||graph?.client.pendingWrites||graph?.saving||editing||document.querySelector('dialog.workspace-dialog[open]'));
 }
 async function drainLiveUpdates(){

@@ -52,6 +52,7 @@ export const COMMENT_ICON = ICON.comment;
 // Thread cards come from comment-thread.js; until it is present, the Comments panel stands in.
 let threadModule;
 const threadCards = () => threadModule ||= import('./comment-thread.js').catch(() => null);
+const refreshOpenCard = () => threadModule?.then(cards => cards?.refreshThreadCard?.());
 
 export class CommentPins {
   constructor(board) {
@@ -121,6 +122,7 @@ export class CommentPins {
     try { const threads = await commentApi.list(this.client, boardId);if (boardId !== this.snapshot.id) return;this.threads = threads; }
     catch (error) { console.warn('Comments unavailable:', error.message); }
     this.sync();this.renderBar();if (this.menu) this.renderMenu();
+    refreshOpenCard();
     if (!this.linkHandled) { this.linkHandled = true;this.openLinked(); }
   }
   // A thread link (…/boards/BOARD/#comments/ID, from the inbox and the agent prompt) pans to

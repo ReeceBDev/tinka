@@ -162,7 +162,7 @@ export function setComposerValue(el, board, text = "", refs = []) {
 }
 export const composerEmpty = el => !el.textContent.replace(/​/g, "").trim() && !el.querySelector(".cref");
 
-/** The @ picker for a contenteditable composer. Returns {close, open: () => bool}. */
+/** The @ picker for a contenteditable composer. Returns {close, position, open}. */
 export function attachPicker(el, board, {onChange = () => {}} = {}) {
   let picker = null, at = null, index = 0, flat = [];
   const caretText = () => {
@@ -180,13 +180,18 @@ export function attachPicker(el, board, {onChange = () => {}} = {}) {
     let i = 0;
     picker.innerHTML = shown.length ? shown.map(([name, list]) => `<h6>${name}</h6>` + list.map(r => `<button type="button" role="option" data-i="${i}" aria-selected="${i++ === index}">${ICON[r.kind] || ICON.item}<span>${esc(r.label)}</span></button>`).join("")).join("")
       : `<p class="cref-empty">No match for “${esc(at.query)}”</p>`;
+    position();
+    picker.querySelector('[aria-selected="true"]')?.scrollIntoView({block:"nearest"});
+  }
+  // Beside the typed @; again when the composer moves under it.
+  function position() {
+    if (!picker) return;
     const r = document.createRange(); r.setStart(at.node, at.start); r.setEnd(at.node, at.end);
     const rect = r.getBoundingClientRect(), width = Math.min(280, innerWidth - 16);
     picker.style.width = `${width}px`;
     picker.style.left = `${Math.max(8, Math.min(innerWidth - width - 8, rect.left))}px`;
     const below = rect.bottom + 6, height = picker.offsetHeight;
     picker.style.top = `${below + height > innerHeight - 8 ? Math.max(8, rect.top - height - 6) : below}px`;
-    picker.querySelector('[aria-selected="true"]')?.scrollIntoView({block:"nearest"});
   }
   function choose(ref) {
     if (!ref || !at) return close();
@@ -204,5 +209,5 @@ export function attachPicker(el, board, {onChange = () => {}} = {}) {
     else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
   });
   el.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== el) close(); }, 120));
-  return {close, get open() { return !!picker; }};
+  return {close, position, get open() { return !!picker; }};
 }

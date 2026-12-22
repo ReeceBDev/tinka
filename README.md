@@ -653,7 +653,9 @@ drawn element or a board; the chip shows it on the board when clicked and opens 
 with ⌘-click. **Send to agent** in the bottom bar marks the open threads as sent and
 copies a short prompt to paste to your agent, and **Waiting on you** in the comments
 menu lists the threads an agent has addressed or asked about. When an agent says a
-thread is addressed, choose **Looks good · Resolve** or **Not yet**. Agents find their
+thread is addressed, choose **Looks good · Resolve** or **Not yet**. A pin's card can stay
+open while the agent works: its status, replies and new items appear as they happen, and
+a reply you are typing is left as it is. Agents find their
 work with `node tinka/app/cli.mjs inbox --config tinka/local/config.json` (the
 `feedback.inbox` tool), reply with what they changed, and never resolve or reopen a
 person's thread: only its author does. New `TINKA.md` files and the agent guide tell
@@ -679,7 +681,8 @@ Actor names are self-reported local labels.
 
 Open views receive local server push updates from browser, CLI and project-file
 changes. Reconnecting resynchronizes current state. Incoming changes preserve
-review drafts and defer reconciliation through active gestures; an open preview
+review drafts and defer reconciliation through active gestures and open editors
+(typing in a comment's card holds nothing back); an open preview
 gets a reload offer when its source changes. Each project retains its independent
 stream and runtime identity. Healthy connections do not poll workspace documents.
 
