@@ -97,7 +97,9 @@ win; composites keep primary content. No migration or cover file is generated.
 Derived boardCovers accompany workspace, board and live responses. A cover may add an optional bounded `layout` miniature (tile geometry, region tints, type, star, paper and at most 8 image / 4 HTML previews); clients draw it in Home cards and board-tile windows when legible, else the collage. Explicit owner previews still win. Discovery summaries (format 3) carry compact region outlines and board color for Home; old caches rebuild automatically. Local HTML
 cover-thumbnail responses (`/frames/items/:id/cover.html`, alias `/api/items/:id/cover-thumbnail`) run render helpers in an opaque-origin inert sandbox and post a fixed ready signal; frames stay invisible over their typed placeholder until it arrives, and at most 12 live miniature frames activate per page;
 CSP blocks remote assets, network APIs, forms and frames. Local static dependencies
-are fingerprinted with bounded traversal and short shared caches. Keyed media DOM
+are fingerprinted with bounded traversal. Every read checks each file's real location, size
+and times, and reuses remembered contents only while they are unchanged (bounded, in memory).
+Covers use the resource roots of the snapshot they came from, so pictures take no workspace lock. Keyed media DOM
 survives geometry/review updates; changed content updates only affected tiles.
 
 In Canvas, dragging a placement onto a visible board card's interior highlights
