@@ -64,6 +64,10 @@ html[data-appearance="dark"] #viewport[style*="--board-pattern-dark:"] {
   --grid-minor:color-mix(in srgb,var(--board-pattern-dark) 7%,transparent);
   --grid-major:color-mix(in srgb,var(--board-pattern-dark) 12%,transparent);
 }
+/* A pan changes these on every step and only #viewport's own background reads them. Inheriting
+   them would restyle every card and drawing on the board each time. */
+@property --pattern-x { syntax: "*"; inherits: false; }
+@property --pattern-y { syntax: "*"; inherits: false; }
 #viewport[data-canvas-pattern] { background-position: var(--pattern-x, 0) var(--pattern-y, 0); }
 /* Dots are a quiet guide: small and well under half the token's ink, so the board reads as paper. */
 #viewport[data-canvas-pattern="dots"] { background-image: radial-gradient(circle, color-mix(in srgb, var(--pattern-ink) 55%, transparent) .8px, transparent 1.05px); background-size: var(--pattern-step, 22px) var(--pattern-step, 22px); }

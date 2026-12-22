@@ -14,6 +14,7 @@ import {sliderFromZoom,MAX_ZOOM,MIN_ZOOM,FIT_MAX_ZOOM} from '../public/canvas-zo
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE?pathToFileURL(process.env.PLAYWRIGHT_MODULE).href:'playwright');
 const root=await mkdtemp(path.join(os.tmpdir(),'tinka-zoom-'));
 const evidence=process.env.TINKA_EVIDENCE_DIR||await mkdtemp(path.join(os.tmpdir(),'tinka-zoom-evidence-'));await mkdir(evidence,{recursive:true});
+const BUSY_CARDS=40;
 let server,browser,checks=0;const errors=[];
 const ok=(value,message)=>{assert.ok(value,message);checks++;};
 try{
@@ -27,6 +28,8 @@ try{
  await op('createItem',{boardId:'studio',item:{title:'A loose thought',content:{kind:'note',text:'Keep it quiet.'}},placement:{x:800,y:0,width:320,height:260}});
  await op('createBoard',{id:'tiny',title:'One small card'});
  await op('createItem',{boardId:'tiny',item:{title:'Lonely idea'},placement:{x:0,y:0,width:240,height:120}});
+ await op('createBoard',{id:'busy',title:'Many cards'});
+ for(let i=0;i<BUSY_CARDS;i++)await op('createItem',{boardId:'busy',item:{title:`Card ${i+1}`,content:{kind:'note',text:'One of many.'}},placement:{x:i%8*340,y:Math.floor(i/8)*280,width:300,height:240}});
  server=await listen(config,{port:0});const base=`http://127.0.0.1:${server.address().port}`;
  browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_EXECUTABLE?{executablePath:process.env.CHROMIUM_EXECUTABLE}:{})});
  const page=await browser.newPage({viewport:{width:1440,height:900},colorScheme:'light'});page.on('pageerror',e=>errors.push(e.message));
@@ -88,6 +91,20 @@ try{
  await card.locator('.workspace-preview-launch').evaluate((el,[x,y])=>{const send=(type,scale)=>el.dispatchEvent(Object.assign(new Event(type,{bubbles:true,cancelable:true}),{scale,clientX:x,clientY:y}));send('gesturestart',1);send('gesturechange',4);send('gesturechange',2);},[p.x,p.y]);
  ok(Math.abs(await zoom()-5)<1e-6,`A pinch past the limit zooms out as soon as it reverses: ${await zoom()}`);
  assert.equal(await frame.evaluate(el=>el.contentWindow.tinkaZoomEvents),0,'The item preview never receives the pinch');checks++;
+ // A pan moves the background with the board without restyling the cards: the work per step must not grow with the board.
+ await open('busy');await page.locator('#fit').click();await page.locator('#zoom-menu-toggle').click();await page.locator('#zoom-menu [data-canvas-pattern="grid"]').click();await page.keyboard.press('Escape');
+ // The first pan after a board opens restyles its cards once, so pan once before counting.
+ await page.mouse.move(700,450);await page.mouse.wheel(12,9);await page.waitForTimeout(500);
+ const backdrop=()=>page.evaluate(()=>{const m=new DOMMatrix(getComputedStyle(document.getElementById('plane')).transform),p=getComputedStyle(document.getElementById('viewport')).backgroundPosition.split(',')[0].split(' ').map(parseFloat);return {x:m.e,y:m.f,px:p[0],py:p[1]};});
+ const before=await backdrop(),PAN_STEPS=10;
+ await browser.startTracing(page,{categories:['devtools.timeline']});
+ for(let i=0;i<PAN_STEPS;i++){await page.mouse.wheel(12,9);await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));}
+ const events=JSON.parse((await browser.stopTracing()).toString()).traceEvents.filter(e=>e.name==='UpdateLayoutTree');
+ const after=await backdrop(),restyled=events.reduce((sum,e)=>sum+(e.args?.elementCount||0),0);
+ ok(before.x-after.x===12*PAN_STEPS&&before.y-after.y===9*PAN_STEPS,`The pan moved the board: ${JSON.stringify([before,after])}`);
+ ok(before.px-after.px===12*PAN_STEPS&&before.py-after.py===9*PAN_STEPS,`The background moves with the board: ${JSON.stringify([before,after])}`);
+ ok(events.some(e=>Number.isFinite(e.args?.elementCount)),'The trace reports restyled elements');
+ ok(restyled/PAN_STEPS<BUSY_CARDS,`A pan step restyles fewer elements than the board has cards (${BUSY_CARDS}): ${restyled/PAN_STEPS}`);
  assert.deepEqual(errors,[]);checks++;
  console.log(`Zoom browser checks passed: ${checks} assertions. Evidence: ${evidence}`);
 }finally{await browser?.close();if(server)await closeAppServer(server);await rm(root,{recursive:true,force:true});}
