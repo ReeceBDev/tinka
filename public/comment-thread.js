@@ -7,7 +7,7 @@
 // (status, replies, its target) is put into it in place, around whatever is being typed.
 // API: lib/feedback.mjs (addComment, replyComment, setCommentStatus, editComment, deleteComment;
 // GET /api/feedback).
-import {esc, attachPicker, bindChips, chipElement, chipLabel, composerEmpty, composerValue, renderBody, setComposerValue, decorationLabel, itemLabel, refState} from "./comment-refs.js";
+import {esc, attachPicker, bindChips, chipElement, chipLabel, composerEmpty, composerValue, dropSent, startsWithSent, renderBody, setComposerValue, decorationLabel, itemLabel, refState} from "./comment-refs.js";
 
 import {commentFacts} from "./workspace.js";
 import {reconcileChildren} from "./reconcile.js";
@@ -21,6 +21,7 @@ const ICON = {
 };
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "⌘" : "Ctrl+";
 let current = null; // the one open card
+const inFlight = new Set(); // IDs of messages being sent, also by a card that has closed
 
 function ensureStyle() {
   if (document.querySelector("link[data-comment-thread-css]")) return;
@@ -40,7 +41,9 @@ const avatar = author => author?.kind === "agent"
   : `<span class="ct-avatar" title="${esc(author?.label || "")}">${esc((author?.label || "?").trim()[0] || "?").toUpperCase()}</span>`;
 const sameActor = (a, b) => !!a && !!b && a.id === b.id && (a.kind || "human") === (b.kind || "human");
 
-// Drafts survive Escape, closing and reloading the tab (session only).
+// Drafts survive Escape, closing and reloading the tab (session only). While a message is being sent,
+// its draft also carries `sending`: the ID the message will have and its text ("" once those words were
+// changed in the box). When a message with that ID is on the server, its text leaves the draft.
 function draftStore(board) { return `tinka/${board.config?.workspaceId || "local"}/comment-card-drafts`; }
 function readDrafts(board) { try { return JSON.parse(sessionStorage.getItem(draftStore(board)) || "{}") || {}; } catch { return {}; } }
 function saveDraft(board, key, value) {
@@ -48,6 +51,16 @@ function saveDraft(board, key, value) {
   if (value && (value.text || value.refs?.length)) all[key] = {...value, at:Date.now()}; else delete all[key];
   const keep = Object.entries(all).sort((a, b) => b[1].at - a[1].at).slice(0, 30);
   try { sessionStorage.setItem(draftStore(board), JSON.stringify(Object.fromEntries(keep))); } catch {}
+}
+
+/** Drafts whose sent words are on the server keep only what was typed after them, as a reply. */
+function settleDrafts(board, threadId, posted) {
+  const reply = `thread:${threadId}`;
+  for (const [key, draft] of Object.entries(readDrafts(board))) {
+    if (!draft.sending || !posted(draft.sending.id)) continue;
+    const box = document.createElement("div"); setComposerValue(box, board, draft.text, draft.refs); dropSent(box, draft.sending.text);
+    saveDraft(board, key, null); saveDraft(board, readDrafts(board)[reply] ? key : reply, composerValue(box));
+  }
 }
 
 // What the comment is on, as a ref (for "On …" and revealing it) and a label.
@@ -152,8 +165,9 @@ function showCard(board, {threadId = null, anchor = null, anchorRect = null, ite
   document.body.append(card);
   let thread = null, closed = false, settle, created = null, editing = null, confirmDelete = null, picker = null, rect = anchorRect, busy = false;
   let seen = 0, editBase = null, editPicker = null, pressed = false, stale = false, retry = 0;
+  let sending = null, reached = false, composing = false, editBox = null;
   const done = new Promise(resolve => { settle = resolve; });
-  const draftKey = () => thread ? `thread:${thread.id}` : `new:${board.snapshot?.id}:${JSON.stringify(anchor || {})}:${itemId || ""}`;
+  const draftKey = () => threadId ? `thread:${threadId}` : `new:${board.snapshot?.id}:${JSON.stringify(anchor || {})}:${itemId || ""}`;
   let composer = null;
   // The pin's rect as given, or (when none, or not laid out) the live pin or target on the board.
   const currentRect = () => { const t = thread || (threadId ? {id:threadId} : null); return livePin(t) || pinBox(rect) || liveRect(board, t, anchor); };
@@ -171,7 +185,8 @@ function showCard(board, {threadId = null, anchor = null, anchorRect = null, ite
     };
     requestAnimationFrame(step);
   }
-  const persist = () => { if (composer) saveDraft(board, draftKey(), composerValue(composer)); };
+  // Only an open card saves: once closed, its box is older than the draft a later card may have saved.
+  const persist = () => { if (composer && !closed) saveDraft(board, draftKey(), {...composerValue(composer), ...(sending ? {sending} : {})}); };
 
   async function read() {
     const params = new URLSearchParams({threadId, includeBodies:"true"});
@@ -181,7 +196,8 @@ function showCard(board, {threadId = null, anchor = null, anchorRect = null, ite
     return data;
   }
   // Reads can overlap (a post and a live update); an older one never replaces a newer one.
-  function accept(data) { if (!thread || data.revision >= seen) { thread = data.threads[0]; seen = data.revision; } }
+  function accept(data) { if (!thread || data.revision >= seen) { thread = data.threads[0]; seen = data.revision; } if (sending && composer && messageIds().includes(sending.id)) clearSent(); }
+  const messageIds = () => [thread, ...(thread.replies || [])].map(m => m.id);
   async function load() { accept(await read()); }
   async function write(type, data) {
     if (busy) return null; busy = true; card.setAttribute("aria-busy", "true");
@@ -193,7 +209,12 @@ function showCard(board, {threadId = null, anchor = null, anchorRect = null, ite
       const result = guarded ? await board.client.guarded(type,data,facts) : await board.client.write(type,data);
       board.onCommentsChanged?.(); board.feedback?.reload?.().catch?.(() => {});
       return result || {};
-    } catch (error) { status(error.message, true); return null; }
+    } catch (error) {
+      if (thread && data.id && messageIds().includes(data.id)) return {}; // it arrived; only the answer was lost
+      // Closed meanwhile: the card that shows these words now says so.
+      if (data.id) (closed ? current : self)?.failed(data.id, error); else status(error.message, true);
+      return null;
+    }
     finally { busy = false; card.removeAttribute("aria-busy"); }
   }
   function status(message, error = false) { const el = card.querySelector(".ct-status"); if (el) { el.textContent = message; el.setAttribute("role", error ? "alert" : "status"); } }
@@ -238,22 +259,33 @@ function showCard(board, {threadId = null, anchor = null, anchorRect = null, ite
     }
     return {head, scroll, status:isNew ? "draft" : st, placeholder:isNew ? "Comment… type @ to reference" : st === "addressed" || st === "question" ? "Reply… goes back to the agent" : "Reply… @ to reference"};
   }
+  // Built once. From then on the reply box is never replaced: update() changes what is around it.
   function render() {
     if (closed) return;
-    picker?.close(); editPicker?.close(); persist();
-    const isNew = !thread, {head, scroll, status:st, placeholder} = content();
-    const forAgent = isNew ? `<label class="ct-for-agent"><input type="checkbox" data-for-agent ${anchor?.forAgent === false ? "" : "checked"}> For the agent</label>` : "";
-    card.dataset.status = st;
-    card.innerHTML = `<footer class="ct-foot"><div class="ct-composer" contenteditable="true" role="textbox" aria-multiline="true" aria-label="${isNew ? "Comment" : "Reply"}" data-placeholder="${placeholder}"></div>
-        <div class="ct-row"><span class="ct-hint ct-keys">${MOD}↵ to post</span><span class="ct-status" role="status"></span>${forAgent}<button type="button" class="tk-btn tk-sm tk-primary" data-act="post">${isNew ? "Comment" : "Reply"}</button></div></footer>`;
-    card.prepend(head, scroll);
-    composer = card.querySelector(".ct-composer:not(.ct-edit)");
+    const next = content();
+    const forAgent = !thread ? `<label class="ct-for-agent"><input type="checkbox" data-for-agent ${anchor?.forAgent === false ? "" : "checked"}> For the agent</label>` : "";
+    card.innerHTML = `<footer class="ct-foot"><div class="ct-composer" contenteditable="true" role="textbox" aria-multiline="true"></div>
+        <div class="ct-row"><span class="ct-hint ct-keys">${MOD}↵ to post</span><span class="ct-status" role="status"></span>${forAgent}<button type="button" class="tk-btn tk-sm tk-primary" data-act="post"></button></div></footer>`;
+    composer = card.querySelector(".ct-composer");
+    card.prepend(next.head, next.scroll); dress(next);
+    if (thread) settleDrafts(board, threadId, id => messageIds().includes(id));
     const saved = readDrafts(board)[draftKey()];
-    if (saved) setComposerValue(composer, board, saved.text, saved.refs);
+    if (saved) { setComposerValue(composer, board, saved.text, saved.refs); sending = saved.sending || null; }
     picker = attachPicker(composer, board, {onChange:persist});
-    const edit = card.querySelector(".ct-edit"); editPicker = edit && attachPicker(edit, board);
-    composer.addEventListener("input", persist);
+    composer.addEventListener("beforeinput", () => changing());
+    composer.addEventListener("input", () => { if (sending && !startsWithSent(composer, sending.text)) sending.text = ""; persist(); });
+    composer.addEventListener("compositionstart", () => { composing = true; });
+    composer.addEventListener("compositionend", () => { composing = false; setTimeout(() => { if (reached && !composing && !closed) clearSent(); }, 0); });
     settlePlace();
+  }
+  // What the state and the open message edit mean for the rest of the card.
+  function dress(next) {
+    const label = thread ? "Reply" : "Comment", button = card.querySelector('[data-act="post"]');
+    card.dataset.status = next.status; composer.dataset.placeholder = next.placeholder; composer.setAttribute("aria-label", label);
+    if (button.textContent !== label) button.textContent = label;
+    if (thread) card.querySelector(".ct-for-agent")?.remove();
+    const box = card.querySelector(".ct-edit");
+    if (box !== editBox) { editPicker?.close(); editBox = box; editPicker = box && attachPicker(box, board); }
   }
   // What changed elsewhere goes into the open card in place: the reply box, an edit in progress, the
   // focus and the reading position are left alone, and only what differs is touched.
@@ -263,9 +295,8 @@ function showCard(board, {threadId = null, anchor = null, anchorRect = null, ite
     const messages = () => [...scroll.querySelectorAll(".ct-msg")], known = new Set(messages().map(el => el.dataset.msg));
     const top = scroll.scrollTop, atEnd = top + scroll.clientHeight >= scroll.scrollHeight - 4;
     const reading = top > 0 && messages().find(el => el.offsetTop + el.offsetHeight > scroll.offsetTop + top), offset = reading && reading.offsetTop - top;
-    card.dataset.status = next.status;
     reconcileChildren(card.querySelector(".ct-head"), next.head); reconcileChildren(scroll, next.scroll);
-    composer.dataset.placeholder = next.placeholder;
+    dress(next);
     // At the end of the thread, a new message comes into view from its first line; further up, or with a
     // message being edited, nothing moves.
     const added = messages().find(el => !known.has(el.dataset.msg));
@@ -275,6 +306,14 @@ function showCard(board, {threadId = null, anchor = null, anchorRect = null, ite
     if (!card.classList.contains("ct-sheet") && (box.bottom > innerHeight - 8 || pin && overlaps(box, pin))) place(card, currentRect());
     picker?.position(); editPicker?.position();
     if (focused && !focused.isConnected) { card.tabIndex = -1; card.focus({preventScroll:true}); }
+  }
+  // After something the person did: the last message's outcome goes, and the card shows the new state.
+  function redraw() { status(""); update(); }
+  // The caret goes to a box, where it was or at the end of the text, unless the person is typing somewhere.
+  function focusBox(box) {
+    if (closed || !box || document.activeElement?.closest?.('input,textarea,select,[contenteditable="true"]')) return;
+    const s = getSelection(), inside = s.rangeCount && box.contains(s.anchorNode);
+    box.focus({preventScroll:true}); if (!inside) caretToEnd(box);
   }
   // Something changed on the board. A press on the card finishes first, so its click lands. A failed
   // read is tried once more; after that the next change brings the card up to date.
@@ -287,31 +326,50 @@ function showCard(board, {threadId = null, anchor = null, anchorRect = null, ite
     update();
   }
   const release = () => { if (!pressed) return; pressed = false; setTimeout(() => { if (stale && !pressed) { stale = false; refresh(); } }, 0); };
+  // An edit about to touch the words being sent: they are no longer what was sent.
+  function changing() { if (sending?.text && !startsWithSent(composer, sending.text, {before:true})) sending.text = ""; }
+  // The words being sent are on the server: only what was typed after them stays in the box and the draft.
+  // Text being composed (an input method, dictation) is left alone until it is finished.
+  function clearSent() {
+    if (!sending) { reached = false; return; }
+    reached = true; if (composing) return;
+    dropSent(composer, sending.text); sending = null; reached = false;
+    status(""); picker?.find(); persist();
+  }
   async function post() {
-    if (busy || composerEmpty(composer)) return;
-    const {text, refs} = composerValue(composer);
-    if (!thread) {
+    if (reached) clearSent();
+    if (reached || busy || composerEmpty(composer)) return; // reached: sent words wait for the input method
+    if (inFlight.has(sending?.id)) return status("Still sending…");
+    const {text, refs} = composerValue(composer), id = `${threadId ? "reply" : "comment"}-${crypto.randomUUID()}`;
+    sending = {id, text}; persist(); inFlight.add(id);
+    try { await send(id, text, refs); } finally { inFlight.delete(id); }
+  }
+  async function send(id, text, refs) {
+    if (!threadId) {
       const forAgent = card.querySelector("[data-for-agent]")?.checked;
       const target = targetOf(board, {anchor, itemId, targetLabel, boardId:board.snapshot?.id});
       const result = await write("addComment", {boardId:board.snapshot.id, ...(itemId ? {itemId} : {}), ...(anchor ? {anchor:cleanAnchor(anchor)} : {}),
-        author:actor, body:text, refs, ...(forAgent ? {to:{kind:"agent"}} : {}), ...(targetLabel ? {targetLabel:String(targetLabel).slice(0, 120)} : target.ref && anchor?.decorationId ? {targetLabel:target.label.slice(0, 120)} : {})});
+        id, author:actor, body:text, refs, ...(forAgent ? {to:{kind:"agent"}} : {}), ...(targetLabel ? {targetLabel:String(targetLabel).slice(0, 120)} : target.ref && anchor?.decorationId ? {targetLabel:target.label.slice(0, 120)} : {})});
       if (!result) return;
-      saveDraft(board, draftKey(), null);
+      if (!closed) saveDraft(board, draftKey(), null);
       threadId = created = result.threadId || result.result?.threadId;
       card.dataset.commentCard = threadId; card.setAttribute("aria-label", "Comment thread");
       onCreated?.(threadId);
     } else {
-      const result = await write("replyComment", {threadId:thread.id, author:actor, body:text, refs});
+      const result = await write("replyComment", {threadId, id, author:actor, body:text, refs});
       if (!result) return;
-      saveDraft(board, draftKey(), null);
     }
-    composer.replaceChildren();
-    await reload(); composer?.focus();
+    // Closed meanwhile: a card opened since then, or the saved draft, holds the words.
+    if (closed) { current?.posted(id); settleDrafts(board, threadId, posted => posted === id); return; }
+    if (sending?.id === id) clearSent();
+    focusBox(composer);
+    await reload();
   }
-  async function reload() { try { await load(); render(); } catch (error) { status(error.message, true); } }
+  async function reload() { if (closed) return; try { await load(); redraw(); } catch (error) { status(error.message, true); } }
   async function setStatus(statusValue) {
     const result = await write("setCommentStatus", {threadId:thread.id, actor, status:statusValue});
     if (result) await reload();
+    if (editing) focusBox(editBox);
     return result;
   }
 
@@ -323,12 +381,12 @@ function showCard(board, {threadId = null, anchor = null, anchorRect = null, ite
     if (act === "target") { const t = targetOf(board, thread || {anchor, itemId, boardId:board.snapshot?.id}); if (t.ref) board.revealRef?.(t.ref); return; }
     if (act === "toggle") { await setStatus(card.dataset.status === "resolved" ? "open" : "resolved"); return; }
     if (act === "looks-good") { await setStatus("resolved"); return; }
-    if (act === "not-yet") { await setStatus("open"); composer?.focus(); return; }
-    if (act === "edit") { editing = id; editBase = [thread, ...(thread.replies || [])].find(m => m.id === id); confirmDelete = null; render(); const box = card.querySelector(".ct-edit"); box?.focus(); caretToEnd(box); return; }
-    if (act === "edit-cancel") { editing = null; render(); return; }
+    if (act === "not-yet") { await setStatus("open"); focusBox(composer); return; }
+    if (act === "edit") { editing = id; editBase = [thread, ...(thread.replies || [])].find(m => m.id === id); confirmDelete = null; redraw(); editBox?.focus(); caretToEnd(editBox); return; }
+    if (act === "edit-cancel") { editing = null; redraw(); return; }
     if (act === "edit-save") return saveEdit(id);
-    if (act === "delete") { confirmDelete = id; editing = null; render(); card.querySelector('[data-act="delete-yes"]')?.focus(); return; }
-    if (act === "delete-no") { confirmDelete = null; render(); return; }
+    if (act === "delete") { confirmDelete = id; editing = null; redraw(); card.querySelector('[data-act="delete-yes"]')?.focus(); return; }
+    if (act === "delete-no") { confirmDelete = null; redraw(); return; }
     if (act === "delete-yes") {
       const result = await write("deleteComment", {threadId:thread.id, ...(id !== thread.id ? {messageId:id} : {}), actor});
       if (!result) return;
@@ -338,11 +396,15 @@ function showCard(board, {threadId = null, anchor = null, anchorRect = null, ite
     }
   });
   async function saveEdit(id) {
-    const box = card.querySelector(".ct-edit"); if (!box || composerEmpty(box)) return;
-    const {text, refs} = composerValue(box);
+    const box = editBox; if (!box || composerEmpty(box)) return;
+    const {text, refs} = composerValue(box), saved = JSON.stringify({text, refs});
     const result = await write("editComment", {threadId:thread.id, ...(id !== thread.id ? {messageId:id} : {}), actor, body:text, refs});
     if (!result) return;
-    editing = null; await reload();
+    // Words typed while it was saving stay in the open edit, which now starts from the saved version.
+    const more = box === editBox && JSON.stringify(composerValue(box)) !== saved;
+    if (more) editBase = {...editBase, body:text, refs}; else if (box === editBox) editing = null;
+    await reload();
+    if (more) status("Saved. What you typed since then is not saved yet.");
   }
   // Keys: ⌘↵ posts or saves, Escape cancels an edit or closes the card (keeping the draft).
   // Nothing typed here reaches the board's shortcuts.
@@ -353,8 +415,8 @@ function showCard(board, {threadId = null, anchor = null, anchorRect = null, ite
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); if (inEdit) saveEdit(editing); else if (event.target.closest?.(".ct-composer")) post(); return; }
     if (event.key === "Escape") {
       event.preventDefault();
-      if (inEdit) { editing = null; render(); composer?.focus(); return; }
-      if (confirmDelete) { confirmDelete = null; render(); return; }
+      if (inEdit) { editing = null; redraw(); focusBox(composer); return; }
+      if (confirmDelete) { confirmDelete = null; redraw(); return; }
       close(false);
     }
   });
@@ -362,6 +424,7 @@ function showCard(board, {threadId = null, anchor = null, anchorRect = null, ite
   card.addEventListener("paste", event => {
     const target = event.target.closest?.(".ct-composer"); if (!target) return;
     event.preventDefault(); event.stopPropagation();
+    if (target === composer) changing();
     document.execCommand("insertText", false, event.clipboardData?.getData("text/plain") || "");
   });
   for (const type of ["copy", "cut"]) card.addEventListener(type, event => event.stopPropagation());
@@ -375,14 +438,23 @@ function showCard(board, {threadId = null, anchor = null, anchorRect = null, ite
   addEventListener("resize", onResize);
 
   function close() {
-    if (closed) return; closed = true;
-    persist(); picker?.close(); editPicker?.close(); clearTimeout(retry);
+    if (closed) return;
+    persist(); closed = true;
+    if (reached && sending) settleDrafts(board, threadId, id => id === sending.id);
+    picker?.close(); editPicker?.close(); clearTimeout(retry);
     document.removeEventListener("pointerdown", outside, true); removeEventListener("resize", onResize);
     for (const type of ["pointerup", "pointercancel", "contextmenu"]) removeEventListener(type, release, true);
     card.remove(); if (current?.card === card) current = null;
     settle({created, threadId});
   }
-  current = {card, close, refresh:() => refresh(), move(next) { rect = next; place(card, currentRect()); }, get threadId() { return threadId; }};
+  // How a message ended that this card shows as being sent, perhaps from an earlier card. Refused is
+  // certain; after any other failure the words may still have arrived, and a read will tell.
+  function failed(id, error) {
+    if (sending?.id !== id) return;
+    if (error.rejected) { sending = null; reached = false; persist(); }
+    status(error.message, true);
+  }
+  const self = current = {card, close, refresh:() => refresh(), failed, posted(id) { if (sending?.id === id) clearSent(); }, move(next) { rect = next; place(card, currentRect()); }, get threadId() { return threadId; }};
 
   if (threadId) {
     card.innerHTML = '<p class="ct-loading">Loading comment…</p>'; place(card, currentRect());
