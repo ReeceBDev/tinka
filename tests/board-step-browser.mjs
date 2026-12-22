@@ -102,8 +102,8 @@ try{
  assert.equal((await page.locator('#reader-count').textContent()).trim(),`3 / ${sequence.length}`);checks++;
  await page.keyboard.press('Escape');await page.locator('#reader-dialog').waitFor({state:'hidden'}).catch(()=>{});await page.waitForTimeout(200);
  // Typing in a text field never steps.
- await page.locator('#board-info-toggle').click();
- const search=page.locator('#workspace-search');await search.click();
+ await page.locator('#chrome-search').click();
+ const search=page.locator('#navigator-query');await search.click();
  const before=await selected();
  await page.keyboard.press('Alt+ArrowRight');await page.waitForTimeout(60);
  assert.deepEqual(await selected(),before,'⌥→ in a text field leaves the selection');checks++;

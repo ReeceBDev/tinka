@@ -113,7 +113,7 @@ try{
   await page.setViewportSize({width:390,height:844});await page.goto(base+`/boards/round/?reveal=${placements.town}`);await page.locator(`[data-placement="${placements.town}"]`).waitFor();await page.waitForFunction(half=>Number(document.querySelector('#zoom-slider').value)>half,sliderFromZoom(.5));await page.locator('#workspace-toast').waitFor({state:'hidden'});
   await page.screenshot({path:path.join(evidence,'mixed-dark-narrow.png')});
   await openItemDetails(page.locator(`[data-placement="${placements.town}"] [data-item-controls]`));await page.screenshot({path:path.join(evidence,'item-popup-dark-narrow.png')});await page.locator('[data-context-close]').click();
-  await page.getByRole('button',{name:'Navigator',exact:true}).click();await page.locator('#project-navigator').waitFor({state:'visible'});await page.getByText('Loading project boards…',{exact:true}).waitFor({state:'hidden'});await check('.navigator-status','#project-navigator');
+  await page.getByRole('button',{name:'Recent and find',exact:true}).click();await page.locator('#project-navigator').waitFor({state:'visible'});await page.locator('.navigator-row .navigator-when').first().waitFor();await check('.navigator-row .navigator-when','#project-navigator');
   await page.screenshot({path:path.join(evidence,'navigator-dark-narrow.png')});await page.keyboard.press('Escape');
   await page.goto(base+'/');assert.equal(await page.getByRole('combobox',{name:'Appearance'}).inputValue(),'system');
   assert.deepEqual(errors,[]);

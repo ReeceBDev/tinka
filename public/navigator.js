@@ -1,337 +1,414 @@
-import {escape as esc, WorkspaceClient} from './workspace.js';
+import {WorkspaceClient} from './workspace.js';
 import {navigationGraph, navigationRows} from './navigator-graph.js';
-// Left is where: a non-modal Navigator beside the work. Click-away closes it; Keep open docks it.
-const boardURL = (id, from) => `/boards/${encodeURIComponent(id)}/${from ? `?from=${encodeURIComponent(from)}` : ''}`;
-const svg = body => `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${body}</svg>`;
-const ICON = {
-  sidebar:'<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/>',
-  search:'<circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/>',
-  pin:'<path d="M9 4h6l-1 5 3.5 3.5h-11L10 9z"/><path d="M12 12.5V20"/>',
-  x:'<path d="M6 6l12 12M18 6 6 18"/>',
-  right:'<path d="m9.5 6 6 6-6 6"/>', down:'<path d="m6 9.5 6 6 6-6"/>',
-  board:'<rect x="3.5" y="7.5" width="13" height="12" rx="2"/><path d="M7.5 4.5h11a2 2 0 0 1 2 2v10"/>',
-  shared:'<path d="M9 7h8v8M17 7 7 17"/>',
-  image:'<rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m4 17 5-4.5 4 3.5 2.5-2 4.5 3.5"/>',
-  doc:'<path d="M6.5 3.5h11a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1z"/><path d="M8.5 8h7M8.5 11.5h7M8.5 15h4.5"/>',
-  code:'<path d="m8.5 7.5-5 4.5 5 4.5M15.5 7.5l5 4.5-5 4.5"/>',
-  note:'<path d="M6 3.5h8.5l4 4V20a.5.5 0 0 1-.5.5H6a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5z"/><path d="M14 3.5V8h4.5M8.5 12h7M8.5 15.5h5"/>',
-  tree:'<rect x="3.5" y="3.5" width="7" height="5" rx="1.5"/><rect x="13.5" y="10" width="7" height="5" rx="1.5"/><rect x="13.5" y="16" width="7" height="5" rx="1.5"/><path d="M7 8.5v10h6.5M7 12.5h6.5"/>',
-  canvas:'<rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><rect x="7" y="7" width="5" height="4.5" rx="1"/><rect x="13" y="12.5" width="4.5" height="4.5" rx="1"/><path d="M7 15.5h3.5"/>',
-};
-const kindIcon = kind => ICON[{board:'board',image:'image',svg:'image',html:'code',web:'code',url:'code',note:'note',text:'note',sticky:'note'}[String(kind||'').toLowerCase()]||'doc'];
-const validId = id => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(id);
-const isMac = /Mac|iPhone|iPad/.test(globalThis.navigator?.userAgentData?.platform || globalThis.navigator?.platform || '');
-const SHORTCUT = isMac ? '⌘K' : 'Ctrl K';
-const DOCK_WIDTH = 340, OUTLINE_LIMIT = 300;
-const reducedMotion = () => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+import {reconcileChildren} from './reconcile.js';
+import {everyMinute, installDateTooltip} from './relative-dates.js';
+import {PictureFrames} from './navigator-pictures.js';
+import {svg, ICON, recentMarkup, hereMarkup, resultsMarkup, nothingMarkup, treeMarkup} from './navigator-rows.js';
+// Left is where: one panel for what changed last, what is on this board, every board, and search.
+//   closed  nothing shows
+//   peek    opened by resting the pointer on the icon; leaving closes it; it never takes the focus
+//   held    someone clicked the icon, clicked search or typed; it stays until Escape, a pick or a click elsewhere
+//   docked  the pin: a remembered preference; the board makes room and the panel stays
+const DOCK_WIDTH = 400, PAGE = 100, SHOW = 30, HERE_MAX = 500;
+const OPEN_MS = 160, LEAVE_MS = 320, AIM_MS = 700, SEARCH_MS = 140;
+const isMac = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform || '');
+const SHORTCUT = isMac ? '⌘K' : 'Ctrl K', NAME = 'Recent and find';
 const narrow = () => globalThis.matchMedia?.('(max-width: 719px)').matches ?? false;
 const read = (store, key, fallback) => { try { return JSON.parse(store.getItem(key) || 'null') ?? fallback; } catch { return fallback; } };
 const write = (store, key, value) => { try { value == null ? store.removeItem(key) : store.setItem(key, JSON.stringify(value)); } catch {} };
+const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const EDITING = 'input,textarea,select,[contenteditable]:not([contenteditable=false])';
+// Where typing already belongs to someone: a text field, an editor or a menu.
+const TYPING = 'input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=button],[type=submit],[type=file]),textarea,select,[contenteditable]:not([contenteditable=false]),[role=textbox],[role=combobox],[role=menu],[role=menubar],[role=listbox]';
+// Asked before any board shortcut: this module loads first, so its window listener runs first.
+let current = null;
+globalThis.addEventListener?.('keydown', event => { current?.typed(event); }, true);
 
 export class ProjectNavigator {
-  constructor(config, {boardId=null, beforeNavigate=async()=>{}, reveal=null, outline=null, selection=null}={}) {
-    this.config=config; this.boardId=boardId; this.beforeNavigate=beforeNavigate; this.reveal=reveal; this.outline=outline;
-    // The board's placement selection lights matching "On this board" rows; tinka:selection keeps it live.
-    this.selectionSource=typeof selection==='function'?selection:null; this.selected=new Set(); this.selectedKey='';
-    this.client=new WorkspaceClient(config); this.expanded=new Set(); this.generation=0; this.isOpen=false;
-    const prefix=`tinka/${config.workspaceId}`;
-    this.storageKey=`${prefix}/navigator`; this.recentKey=`${prefix}/recent-boards`; this.dockKey=`${prefix}/navigator-docked`; this.sectionsKey=`${prefix}/navigator-sections`;
-    this.saved=read(sessionStorage,this.storageKey,{}); if(typeof this.saved!=='object')this.saved={};
-    this.scope=boardId && ['board','descendants'].includes(this.saved.scope) ? this.saved.scope : 'project';
-    this.docked=read(localStorage,this.dockKey,false)===true;
-    const sections=read(localStorage,this.sectionsKey,{});
-    this.collapsed=new Set(['boards','outline'].filter(id=>sections&&typeof sections==='object'&&sections[id]===true));
-    const recent=read(localStorage,this.recentKey,[]);
-    this.recent=(Array.isArray(recent)?recent:[]).filter(validId).filter(id=>id!==boardId).slice(0,12);
-    if(validId(boardId)) write(localStorage,this.recentKey,[boardId,...this.recent].slice(0,12));
+  // board: what the open board offers the panel, or null on Home:
+  //   {reveal(id), revealRun(ids), revealDrawing(id), fit(), dim(ids|null), point(id|null), busy(), selection()}
+  constructor(config, {boardId = null, beforeNavigate = async () => {}, board = null} = {}) {
+    this.config = config; this.boardId = boardId; this.beforeNavigate = beforeNavigate; this.board = board;
+    this.client = new WorkspaceClient(config); this.state = 'closed';
+    const prefix = `tinka/${config.workspaceId}`;
+    this.storageKey = `${prefix}/navigator`; this.dockKey = `${prefix}/navigator-docked`; this.runKey = `${prefix}/reveal-run`;
+    this.docked = read(localStorage, this.dockKey, false) === true;
+    this.data = {}; this.expanded = new Set(); this.selected = new Set(); this.token = {}; this.reset();
   }
+  get isOpen() { return this.state !== 'closed'; }
+  // Recent is always the opening view, with nothing unfolded and nothing typed.
+  reset() { this.view = 'recent'; this.filter = 'all'; this.openRuns = new Set(); this.unfolded = new Set(); this.results = null; this.shown = SHOW; }
+
   mount(anchor) {
-    const button=this.button=document.createElement('button');
-    button.id='project-navigator-toggle'; button.type='button'; button.className='project-navigator-toggle tk-btn tk-icon';
-    button.innerHTML=svg(ICON.sidebar); button.setAttribute('aria-label','Navigator'); button.title=`Navigator (${SHORTCUT})`;
-    button.setAttribute('aria-controls','project-navigator'); button.setAttribute('aria-expanded','false');
-    anchor.before(button);
-    button.onclick=()=>this.isOpen?this.close():this.open();
-    button.addEventListener('keydown',event=>{if(event.key==='Escape'&&this.isOpen&&!this.dockedNow()){event.preventDefault();this.close();}});
-    const panel=this.panel=document.createElement('aside');
-    panel.id='project-navigator'; panel.className='project-navigator'; panel.hidden=true;
-    panel.setAttribute('role','dialog'); panel.setAttribute('aria-modal','false'); panel.setAttribute('aria-labelledby','navigator-title');
-    panel.innerHTML=`<header class="navigator-head"><div class="navigator-heading"><h2 id="navigator-title" class="tk-eyebrow">Navigator</h2><p class="navigator-project">${esc(this.config.projectLabel)}</p></div>
-      <button type="button" class="tk-btn tk-sm tk-icon navigator-pin" data-nav-pin aria-pressed="false" aria-label="Keep open" title="Keep open beside the board">${svg(ICON.pin)}</button>
-      <button type="button" class="tk-btn tk-sm tk-icon" data-nav-close aria-label="Close navigator" title="Close">${svg(ICON.x)}</button></header>
-      <div class="navigator-find"><label class="navigator-search"><span class="sr-only">Find a board or item by name or description</span>${svg(ICON.search)}<input id="navigator-query" class="tk-field" type="search" maxlength="2000" placeholder="Find a board or item" autocomplete="off" spellcheck="false" aria-controls="navigator-content"><kbd class="tk-kbd" aria-hidden="true">${SHORTCUT}</kbd></label>
-      <div class="navigator-scope" ${this.boardId?'':'hidden'}><label for="navigator-scope">Search in</label><select id="navigator-scope"><option value="project">Whole project</option>${this.boardId?'<option value="board">This board</option><option value="descendants">This board and descendants</option>':''}</select></div></div>
-      <p class="navigator-status" role="status" aria-live="polite"></p><div class="navigator-content" id="navigator-content"></div>
-      <footer class="navigator-foot" aria-hidden="true"><kbd class="tk-kbd">↑</kbd><kbd class="tk-kbd">↓</kbd> move <span>·</span> <kbd class="tk-kbd">↵</kbd> go <span>·</span> <kbd class="tk-kbd">esc</kbd> close</footer>`;
-    document.body.append(panel);
-    this.query=panel.querySelector('#navigator-query'); this.query.value=typeof this.saved.query==='string'?this.saved.query:'';
-    this.scopeInput=panel.querySelector('#navigator-scope'); this.scopeInput.value=this.scope;
-    this.content=panel.querySelector('.navigator-content'); this.status=panel.querySelector('[role=status]');
-    this.pin=panel.querySelector('[data-nav-pin]');
-    panel.querySelector('[data-nav-close]').onclick=()=>this.close();
-    this.pin.onclick=()=>this.setDocked(!this.docked);
-    this.query.oninput=()=>{clearTimeout(this.timer);this.generation++;this.persist();this.timer=setTimeout(()=>this.search(),180);};
-    this.scopeInput.onchange=()=>{this.scope=this.scopeInput.value;this.persist();this.search();};
-    this.content.onclick=event=>{
-      const section=event.target.closest('[data-nav-section]');
-      if(section){this.toggleSection(section.dataset.navSection);return;}
-      const toggle=event.target.closest('[data-nav-expand]');
-      if(toggle){this.toggleExpand(toggle.dataset.navExpand,'expand');return;}
-      if(event.target.closest('[data-nav-retry]')){this.open();return;}
-      if(event.target.closest('[data-nav-more]')){this.search({more:true});return;}
-      const jump=event.target.closest('[data-nav-outline]');
-      if(jump){this.jump(jump.dataset.navOutline);return;}
-      const link=event.target.closest('a[data-nav-board]');
-      if(link && event.button===0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey){event.preventDefault();this.follow(link).catch(error=>{this.status.textContent=error.message;});}
-    };
-    this.query.addEventListener('keydown',event=>{
-      if(event.key==='ArrowDown'){const first=this.rows()[0];if(first){event.preventDefault();first.focus();}}
-      else if(event.key==='Enter'){event.preventDefault();const query=this.query.value.trim();
-        if(!this.timer&&query&&this.renderedQuery===query&&this.content.querySelector('.navigator-result [data-nav-row]'))this.content.querySelector('.navigator-result [data-nav-row]').click();
-        else{clearTimeout(this.timer);this.search();}}
-    });
-    this.content.addEventListener('keydown',event=>{
-      const row=event.target.closest('[data-nav-row]'); if(!row)return;
-      if(event.key==='ArrowDown'||event.key==='ArrowUp'){
-        const rows=this.rows(),index=rows.indexOf(row),next=event.key==='ArrowDown'?rows[index+1]:index>0?rows[index-1]:this.query;
-        event.preventDefault();next?.focus({preventScroll:false});next?.scrollIntoView?.({block:'nearest'});
-      }else if((event.key==='ArrowRight'||event.key==='ArrowLeft')&&row.dataset.navSection){
-        if((row.getAttribute('aria-expanded')==='true')===(event.key==='ArrowLeft')){event.preventDefault();this.toggleSection(row.dataset.navSection);}
-      }else if((event.key==='ArrowRight'||event.key==='ArrowLeft')&&row.dataset.navBoard){
-        const expand=row.closest('li')?.querySelector('[data-nav-expand]'),open=expand?.getAttribute('aria-expanded')==='true';
-        if(expand&&open===(event.key==='ArrowLeft')){event.preventDefault();this.toggleExpand(expand.dataset.navExpand,'row');}
-      }
-    });
-    panel.addEventListener('keydown',event=>{
-      if(event.key!=='Escape')return;
-      event.preventDefault();event.stopImmediatePropagation();
-      if(this.query.value){this.query.value='';clearTimeout(this.timer);this.persist();this.search();this.query.focus({preventScroll:true});return;}
-      if(this.dockedNow())this.button.focus({preventScroll:true});else this.close();
-    },true);
-    document.addEventListener('pointerdown',event=>{
-      if(!this.isOpen||this.dockedNow()||panel.contains(event.target)||this.toggles().some(toggle=>toggle.contains(event.target)))return;
-      this.hide({restoreFocus:false});
-    },true);
-    document.addEventListener('keydown',event=>{
-      if(!(event.metaKey||event.ctrlKey)||event.altKey||event.shiftKey||event.key?.toLowerCase()!=='k')return;
-      const active=document.activeElement;
-      if(active&&!panel.contains(active)&&active.closest?.('input,textarea,select,[contenteditable]:not([contenteditable=false])'))return;
-      if(this.modalOpen())return;
-      event.preventDefault();event.stopImmediatePropagation();this.focusSearch();
-    },true);
-    document.addEventListener('tinka:navigator-open',()=>{if(!this.modalOpen())this.focusSearch();});
-    document.addEventListener('tinka:selection',event=>{
-      const detail=event.detail||{};
-      if(!this.boardId||(detail.boardId!=null&&detail.boardId!==this.boardId))return;
-      this.selected=new Set((Array.isArray(detail.placementIds)?detail.placementIds:[]).filter(id=>typeof id==='string'));
+    const button = this.button = document.createElement('button');
+    button.id = 'project-navigator-toggle'; button.type = 'button'; button.className = 'project-navigator-toggle tk-btn tk-icon';
+    button.innerHTML = svg(ICON.sidebar); button.setAttribute('aria-controls', 'project-navigator');
+    anchor.before(button); this.bindToggle(button);
+    const panel = this.panel = document.createElement('aside');
+    panel.id = 'project-navigator'; panel.className = 'project-navigator'; panel.hidden = true; panel.dataset.state = 'closed';
+    panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'false'); panel.setAttribute('aria-label', NAME);
+    panel.innerHTML = `<div class="navigator-head"><label class="navigator-search"><span class="sr-only">Find a board or Tinka by name, description or place</span>${svg(ICON.search)}<input id="navigator-query" class="tk-field" type="search" maxlength="500" placeholder="Find a board or Tinka" autocomplete="off" spellcheck="false" aria-controls="navigator-content"><kbd class="tk-kbd" aria-hidden="true">${SHORTCUT}</kbd></label><button type="button" class="tk-btn tk-icon navigator-pin" data-nav-pin aria-pressed="false" aria-label="Keep open" title="Keep open beside the board">${svg(ICON.pin)}</button></div>
+      <div class="navigator-views tk-seg" role="group"></div><p class="sr-only navigator-status" role="status"></p>
+      <div class="navigator-content" id="navigator-content">${['recent', 'here', 'tree', 'find'].map(name => `<div data-nav-list="${name}" hidden></div>`).join('')}</div>`;
+    document.body.append(panel); current = this;
+    this.query = panel.querySelector('#navigator-query'); this.views = panel.querySelector('.navigator-views');
+    this.content = panel.querySelector('.navigator-content'); this.status = panel.querySelector('[role=status]'); this.pin = panel.querySelector('[data-nav-pin]');
+    this.lists = Object.fromEntries([...panel.querySelectorAll('[data-nav-list]')].map(el => [el.dataset.navList, el]));
+    this.pictures = new PictureFrames(this.content);
+    installDateTooltip();
+    everyMinute(() => { if (this.isOpen) { this.render(); if (this.dockedNow() && !document.hidden) this.changed(); } });
+    this.bindPanel(); this.bindPointer(); this.bindKeys();
+    document.addEventListener('tinka:navigator-open', () => { if (!this.modalOpen()) this.focusSearch(); });
+    document.addEventListener('tinka:selection', event => {
+      const {boardId, placementIds} = event.detail || {};
+      if (!this.boardId || boardId != null && boardId !== this.boardId) return;
+      this.selected = new Set(Array.isArray(placementIds) ? placementIds : []);
       this.syncSelection({scroll:true});
     });
-    this.media=globalThis.matchMedia?.('(max-width: 719px)');
-    this.media?.addEventListener?.('change',()=>this.applyDock());
-    this.applyDock();
-    if(this.docked&&!narrow())this.open({focus:false});
+    this.media = globalThis.matchMedia?.('(max-width: 719px)');
+    this.media?.addEventListener?.('change', () => this.applyDock());
+    addEventListener('pagehide', () => this.keep());
+    if (this.docked && !narrow()) { this.restore(); void this.open({focus:false}); }
+    else { write(sessionStorage, this.storageKey, null); this.applyDock(); }
     return this;
   }
-  // An open Tinka is a modal page of its own; the Navigator then lives inside it
-  // (see host) and counts only other modal dialogs as blocking.
-  modalOpen(){try{return [...document.querySelectorAll('dialog:modal')].some(dialog=>!dialog.contains(this.panel));}catch{return false;}}
-  toggles(){return [this.button,this.hostButton].filter(Boolean);}
+
+  // ---- Opening, leaving, holding ----
+  bindToggle(button) {
+    if (!button || button.tinkaPanel) return;
+    button.tinkaPanel = true; button.setAttribute('aria-label', NAME); button.setAttribute('aria-expanded', String(this.isOpen));
+    const title = button.title = `${NAME} (${SHORTCUT})`;
+    let touch = false;
+    button.addEventListener('pointerenter', event => {
+      if (event.pointerType === 'touch') return;
+      button.removeAttribute('title');
+      if (event.buttons || this.quiet || this.isOpen || this.board?.busy?.() || this.modalOpen()) return;
+      void this.load('recent').catch(() => {});
+      this.openTimer = setTimeout(() => { if (!this.isOpen && !this.board?.busy?.() && !this.modalOpen()) void this.open({peek:true}); }, OPEN_MS);
+    });
+    button.addEventListener('pointerleave', () => { clearTimeout(this.openTimer); this.quiet = false; button.title = title; });
+    button.addEventListener('pointerdown', event => { clearTimeout(this.openTimer); touch = event.pointerType === 'touch'; });
+    // A click while it is only showing keeps it; a click on a panel already kept puts it away.
+    button.addEventListener('click', () => {
+      if (this.state === 'held' || this.isOpen && this.dockedNow()) { this.quiet = true; this.close(); }
+      else if (touch) { touch = false; void this.open({focus:false}); }
+      else this.focusSearch();
+    });
+  }
+  bindPointer() {
+    const leave = zone => {
+      if (zone === 'in') { clearTimeout(this.leaveTimer); this.leaveTimer = null; }
+      else if (!this.leaveTimer || this.zoneNow !== zone) { clearTimeout(this.leaveTimer); this.leaveTimer = setTimeout(() => { this.leaveTimer = null; if (this.state === 'peek') this.hide(); }, zone === 'aim' ? AIM_MS : LEAVE_MS); }
+      this.zoneNow = zone;
+    };
+    const track = event => {
+      if (this.state !== 'peek' || event.pointerType === 'touch') return;
+      // A page inside the board swallows the pointer from here on, so its edge counts as leaving.
+      const swallowed = event.target.tagName === 'IFRAME' && !this.panel.contains(event.target);
+      leave(swallowed ? 'out' : this.zone(event.clientX, event.clientY));
+    };
+    document.addEventListener('pointermove', track, true); document.addEventListener('pointerover', track, true);
+    // Off the window's edge is not leaving: only a pointer already on its way out closes it.
+    document.documentElement.addEventListener('pointerleave', () => { if (this.zoneNow !== 'out') { clearTimeout(this.leaveTimer); this.leaveTimer = null; } });
+    document.addEventListener('pointerdown', event => {
+      clearTimeout(this.openTimer);
+      if (!this.isOpen || this.dockedNow() || this.panel.contains(event.target) || this.toggles().some(toggle => toggle.contains(event.target))) return;
+      this.hide({restoreFocus:false});
+    }, true);
+  }
+  // Where the pointer may be without closing a peek: the panel, the strip out to the window's
+  // edge, and ("aim", with more time) the path from the icon down to the panel.
+  zone(x, y) {
+    const p = this.panel.getBoundingClientRect(), b = (this.hostButton || this.button).getBoundingClientRect();
+    if (x <= p.right + 14 && y >= p.top - 4 || x <= b.right + 6 && y <= p.top) return 'in';
+    const along = (y - b.top) / (p.top - b.top);
+    return y >= b.top - 4 && y < p.top && x <= b.right + 6 + (p.right - b.right) * Math.max(.25, along) + 14 ? 'aim' : 'out';
+  }
+  hold() { clearTimeout(this.leaveTimer); this.leaveTimer = null; if (this.state === 'peek') this.setState('held'); }
+  setState(state) { this.state = this.panel.dataset.state = state; }
+  toggles() { return [this.button, this.hostButton].filter(Boolean); }
+  // An open Tinka is a modal page of its own; the panel then lives inside it (see host) and
+  // counts only other modal dialogs as blocking.
+  modalOpen() { try { return [...document.querySelectorAll('dialog:modal')].some(dialog => !dialog.contains(this.panel)); } catch { return false; } }
   // Move the panel into an open Tinka (container) with its own toggle, or back to the page (null).
-  // While hosted it floats rather than docks; a docked Navigator returns when the Tinka closes.
-  host(container,button=null){
-    if(!this.panel||(this.hostEl||null)===(container||null))return;
-    if(container&&this.isOpen)this.hide({restoreFocus:false});
-    this.hostEl=container||null;this.hostButton=container?button:null;
-    (container||document.body).append(this.panel);
-    for(const toggle of this.toggles())toggle.setAttribute('aria-expanded',String(this.isOpen));
+  // While hosted it floats rather than docks; a docked panel returns when the Tinka closes.
+  host(container, button = null) {
+    if (!this.panel || (this.hostEl || null) === (container || null)) return;
+    if (container && this.isOpen) { this.keep(); this.hide({restoreFocus:false}); }
+    this.hostEl = container || null; this.hostButton = container ? button : null; this.bindToggle(this.hostButton);
+    const home = container || document.body;
+    try { home.moveBefore(this.panel, null); } catch { home.append(this.panel); }
     this.applyDock();
-    if(!container&&this.dockedNow()&&!this.isOpen)this.open({focus:false});
+    if (!container && this.dockedNow() && !this.isOpen) { this.restore(); void this.open({focus:false}); }
   }
-  rows(){return [...this.content.querySelectorAll('[data-nav-row]')].filter(el=>!el.disabled&&el.offsetParent!==null);}
-  dockedNow(){return this.docked&&!narrow()&&!this.hostEl;}
-  persist(){write(sessionStorage,this.storageKey,{query:this.query.value,scope:this.scope});}
-  setDocked(value){
-    this.docked=!!value; write(localStorage,this.dockKey,this.docked||null);
-    if(this.docked&&!this.isOpen)this.open({focus:false});
+  dockedNow() { return this.docked && !narrow() && !this.hostEl; }
+  setDocked(value) {
+    this.docked = !!value; write(localStorage, this.dockKey, this.docked || null);
+    if (this.docked) { if (!this.isOpen) void this.open({focus:false}); else this.setState('held'); }
+    else if (this.isOpen) this.setState(this.query.value ? 'held' : 'peek');
     this.applyDock();
   }
-  applyDock(){
-    if(!this.panel)return;
-    const docked=this.isOpen&&this.dockedNow(),was=document.body.classList.contains('navigator-docked');
-    this.pin.setAttribute('aria-pressed',String(this.docked));
-    this.panel.classList.toggle('is-docked',docked);
-    document.body.classList.toggle('navigator-docked',docked);
-    if(docked)document.body.style.setProperty('--navigator-dock-width',`${DOCK_WIDTH}px`);else document.body.style.removeProperty('--navigator-dock-width');
-    if(was!==docked)globalThis.dispatchEvent?.(new Event('resize'));
+  applyDock() {
+    if (!this.panel) return;
+    const docked = this.isOpen && this.dockedNow(), was = document.body.classList.contains('navigator-docked');
+    this.pin.setAttribute('aria-pressed', String(this.docked)); this.pin.title = this.docked ? 'Stop keeping it open' : 'Keep open beside the board';
+    this.panel.classList.toggle('is-docked', docked); document.body.classList.toggle('navigator-docked', docked);
+    if (docked) document.body.style.setProperty('--navigator-dock-width', `${DOCK_WIDTH}px`); else document.body.style.removeProperty('--navigator-dock-width');
+    for (const toggle of this.toggles()) toggle.setAttribute('aria-expanded', String(this.isOpen));
+    if (was !== docked) globalThis.dispatchEvent?.(new Event('resize'));
   }
-  focusSearch(){if(!this.isOpen)return this.open();this.query.focus({preventScroll:true});this.query.select();}
-  // hide() keeps the Keep open preference; close() is the explicit choice to put the Navigator away.
-  hide({restoreFocus=true}={}){
-    if(!this.isOpen)return;
-    clearTimeout(this.timer);this.timer=null;this.generation++;this.isOpen=false;this.panel.hidden=true;
-    for(const toggle of this.toggles())toggle.setAttribute('aria-expanded','false');this.applyDock();
-    if(restoreFocus)(this.hostButton||this.button).focus({preventScroll:true});
-  }
-  close(){if(this.docked){this.docked=false;write(localStorage,this.dockKey,null);}this.hide();this.applyDock();}
-  dismiss(){if(!this.dockedNow())this.hide();}
-  async open({focus=true}={}){
-    if(!this.isOpen){this.isOpen=true;this.panel.hidden=false;this.applyDock();}
-    for(const toggle of this.toggles())toggle.setAttribute('aria-expanded','true');if(focus)this.query.focus({preventScroll:true});
-    this.revealOnRender=true;
-    this.status.textContent='Loading project boards…';
-    try{
-      const [snapshot,catalog]=await Promise.all([this.client.get('/api/workspace?view=graph&covers=0'),this.client.get('/api/boards')]);
-      if(!this.isOpen)return;
-      this.graph=navigationGraph(snapshot,(catalog.boards||[]).filter(board=>!(snapshot.boards||[]).some(candidate=>candidate.id===board.id)));
-      this.enabled=snapshot.enabled;
-      const from=new URLSearchParams(location.search).get('from');
-      this.currentPath=(this.graph.parents.get(this.boardId)||[]).includes(from)?[...(this.graph.paths.get(from)||[from]),this.boardId]:this.graph.paths.get(this.boardId);
-      for(const id of this.currentPath||[])this.expanded.add(id);
-      await this.search();
-    }catch(error){this.status.textContent='Project boards could not be loaded.';this.content.innerHTML=`<p class="navigator-empty">${esc(error.message)}</p><button type="button" class="tk-btn tk-tonal navigator-more" data-nav-retry data-nav-row>Retry</button>`;}
-  }
-  // Re-render the empty-query view, for example after the board's outline changed.
-  // Re-render only when the outline actually changed, and never under focus, so
-  // live board updates don't churn the panel while someone is using it.
-  refresh(){
-    if(!this.isOpen||!this.graph||this.query.value.trim())return;
-    let signature='';try{signature=JSON.stringify(this.outline?.()||[]);}catch{}
-    if(signature===this.outlineSignature)return;
-    if(this.panel?.contains(document.activeElement))return;
-    this.renderTree();
-  }
-  path(id){return ((id===this.boardId&&this.currentPath)||this.graph.paths.get(id)||[id]).map(id=>this.graph.boards.get(id)?.title||id).join(' / ');}
-  hl(text){
-    text=String(text??'');const query=this.query.value.trim(),at=query?text.toLowerCase().indexOf(query.toLowerCase()):-1;
-    return at<0?esc(text):`${esc(text.slice(0,at))}<mark>${esc(text.slice(at,at+query.length))}</mark>${esc(text.slice(at+query.length))}`;
-  }
-  toggleExpand(id,focus){
-    this.expanded.has(id)?this.expanded.delete(id):this.expanded.add(id);this.renderTree();
-    const target=focus==='row'?`[data-nav-row][data-nav-board="${CSS.escape(id)}"]`:`[data-nav-expand="${CSS.escape(id)}"]`;
-    this.content.querySelector(target)?.focus({preventScroll:true});
-  }
-  // A section band: chevron, icon, label and count, so Boards and On this board read as two data sets.
-  sectionHead(id,label,icon,count,extra=''){
-    const open=!this.collapsed.has(id);
-    return `<div class="navigator-section-head"><h3 class="navigator-section-title"><button type="button" class="navigator-section-toggle" data-nav-section="${id}" data-nav-row aria-expanded="${open}" aria-controls="navigator-${id}-body">${svg(open?ICON.down:ICON.right)}${svg(ICON[icon])}<span class="navigator-section-label" id="navigator-${id}-title">${label}</span>${extra}<span class="navigator-count">${count}</span></button></h3></div>`;
-  }
-  sectionBody(id,body){return `<div class="navigator-section-body" id="navigator-${id}-body"${this.collapsed.has(id)?' hidden':''}>${body}</div>`;}
-  toggleSection(id){
-    if(!['boards','outline'].includes(id))return;
-    this.collapsed.has(id)?this.collapsed.delete(id):this.collapsed.add(id);
-    write(localStorage,this.sectionsKey,this.collapsed.size?Object.fromEntries([...this.collapsed].map(key=>[key,true])):null);
-    const toggle=this.content.querySelector(`[data-nav-section="${id}"]`),body=this.content.querySelector(`#navigator-${id}-body`),open=!this.collapsed.has(id);
-    if(!toggle||!body)return;
-    toggle.setAttribute('aria-expanded',String(open));toggle.querySelector('svg').outerHTML=svg(open?ICON.down:ICON.right);body.hidden=!open;
-    if(open&&id==='outline')this.syncSelection({scroll:true,force:true});
-  }
-  currentSelection(){
-    if(!this.selectionSource)return this.selected;
-    try{const ids=this.selectionSource();return new Set((Array.isArray(ids)||ids instanceof Set?[...ids]:[]).filter(id=>typeof id==='string'));}catch{return this.selected;}
-  }
-  // Light the outline rows for the board's selection, live; the first lit row scrolls into view within the panel only.
-  syncSelection({scroll=false,force=false,refreshed=false}={}){
-    if(!this.content)return;
-    const rows=[...this.content.querySelectorAll('[data-nav-outline]')];
-    if(!rows.length)return;
-    if(scroll&&!refreshed&&this.isOpen&&!this.query.value.trim()&&!this.content.contains(document.activeElement)&&[...this.selected].some(id=>!rows.some(row=>row.dataset.navOutline===id))){
-      let known=[];try{known=(this.outline?.()||[]).map(entry=>entry?.placementId);}catch{}
-      if([...this.selected].some(id=>known.includes(id)&&!rows.some(row=>row.dataset.navOutline===id))){this.renderTree({selection:false});return this.syncSelection({scroll,force:true,refreshed:true});}
+  focusSearch() { if (!this.isOpen) return this.open(); this.hold(); this.query.focus({preventScroll:true}); this.query.select(); }
+  async open({focus = true, peek = false} = {}) {
+    if (!this.isOpen) {
+      this.before = document.activeElement; this.zoneNow = 'in';
+      this.setState(peek ? 'peek' : 'held'); this.panel.hidden = false; this.applyDock(); this.pictures.start();
+      this.selected = new Set(this.board?.selection?.() || []);
     }
-    let first=null,count=0;
-    for(const row of rows){
-      const on=this.selected.has(row.dataset.navOutline);
-      row.classList.toggle('is-selected',on);
-      if(on){row.setAttribute('aria-current','true');count++;first||=row;}else row.removeAttribute('aria-current');
+    if (focus && !peek) this.query.focus({preventScroll:true});
+    this.render();
+    return this.fill();
+  }
+  // hide() keeps the pin's preference; close() is the explicit choice to put the panel away.
+  hide({restoreFocus = true} = {}) {
+    if (!this.isOpen) return;
+    for (const timer of [this.openTimer, this.leaveTimer, this.searchTimer]) clearTimeout(timer);
+    this.leaveTimer = this.searchTimer = null; this.token = {};
+    const inside = this.panel.contains(document.activeElement);
+    this.setState('closed'); this.panel.hidden = true; this.pictures.stop(); this.query.value = ''; this.reset(); this.board?.dim?.(null); this.board?.point?.(null);
+    this.applyDock();
+    if (inside && restoreFocus) (this.before?.isConnected && this.before !== document.body && !this.panel.contains(this.before) ? this.before : this.hostButton || this.button).focus({preventScroll:true});
+  }
+  close() { if (this.dockedNow()) { this.docked = false; write(localStorage, this.dockKey, null); write(sessionStorage, this.storageKey, null); } this.hide(); this.applyDock(); }
+  // A docked panel keeps its place from page to page; an undocked one always opens fresh.
+  keep() { write(sessionStorage, this.storageKey, this.isOpen && this.dockedNow() ? {view:this.view, query:this.query.value, filter:this.filter, unfolded:[...this.unfolded], runs:[...this.openRuns], scroll:this.content.scrollTop} : null); }
+  restore() {
+    const saved = read(sessionStorage, this.storageKey, null);
+    if (!saved || typeof saved !== 'object') return;
+    this.view = ['recent', 'tree'].includes(saved.view) || saved.view === 'here' && this.boardId ? saved.view : 'recent';
+    this.query.value = typeof saved.query === 'string' ? saved.query : ''; this.filter = ['boards', 'items'].includes(saved.filter) || saved.filter === 'here' && this.boardId ? saved.filter : 'all';
+    if (Array.isArray(saved.unfolded)) this.unfolded = new Set(saved.unfolded); if (Array.isArray(saved.runs)) this.openRuns = new Set(saved.runs);
+    this.scrollTo = Number(saved.scroll) || 0;
+  }
+
+  // ---- Data ----
+  async pages(params, max) {
+    const key = params.group ? 'entries' : 'results';
+    for (let attempt = 0; ; attempt++) {
+      try {
+        let page = await this.client.get(`/api/search?${new URLSearchParams({view:'list', ...params})}`); const first = page, rows = [...(page[key] || [])];
+        while (page.nextCursor && rows.length < max) { page = await this.client.get(`/api/search?${new URLSearchParams({view:'list', ...params, cursor:page.nextCursor})}`); rows.push(...(page[key] || [])); }
+        return {...first, [key]:rows};
+      } catch (error) { if (error.status !== 409 || attempt > 1) throw error; }
     }
-    const badge=this.content.querySelector('[data-nav-selected]');
-    if(badge){badge.hidden=!count;badge.textContent=count?`${count} selected`:'';}
-    const key=first?`${first.dataset.navOutline}|${count}`:'';
-    if(!scroll||!first||(!force&&key===this.selectedKey)){this.selectedKey=key;return;}
-    this.selectedKey=key;
-    if(first.offsetParent===null)return;
-    const box=this.content.getBoundingClientRect(),rect=first.getBoundingClientRect();
-    const head=first.closest('.navigator-section')?.querySelector('.navigator-section-head');
-    const top=box.top+(head?.offsetHeight||0)+4,bottom=box.bottom-4;
-    const delta=rect.top<top?rect.top-top:rect.bottom>bottom?Math.min(rect.bottom-bottom,rect.top-top):0;
-    if(delta)this.content.scrollBy({top:delta,behavior:reducedMotion()?'auto':'smooth'});
   }
-  recentMarkup(){
-    const ids=this.recent.filter(id=>id!==this.boardId&&this.graph.boards.has(id)).slice(0,5);
-    if(!ids.length)return '';
-    return `<section class="navigator-section" aria-labelledby="navigator-recent-title"><h3 id="navigator-recent-title" class="tk-eyebrow">Recent</h3><div class="navigator-recent">${ids.map(id=>{const board=this.graph.boards.get(id);return `<a class="navigator-chip" href="${boardURL(id)}" data-nav-board="${esc(id)}" data-nav-row title="${esc(this.path(id))}"><span class="navigator-chip-window" aria-hidden="true"></span><span>${esc(board.title||id)}</span></a>`;}).join('')}</div></section>`;
+  // Boards kept outside the shared workspace only have a name and their last save.
+  async legacy() {
+    const {boards = []} = await this.client.get('/api/boards');
+    return this.data.legacy = boards.filter(board => board.schemaVersion !== 2).map(board => ({...board, legacy:true, changed:board.updatedAt || board.createdAt ? {at:board.updatedAt || board.createdAt, what:[], basis:'atMost'} : null}));
   }
-  outlineMarkup(){
-    if(!this.boardId||typeof this.outline!=='function')return '';
-    let entries=[];try{entries=(this.outline()||[]).filter(entry=>entry&&entry.placementId);}catch{entries=[];}
-    const groups=new Map();
-    for(const entry of entries.slice(0,OUTLINE_LIMIT)){const region=typeof entry.region==='string'&&entry.region.trim()?entry.region.trim():'';if(!groups.has(region))groups.set(region,[]);groups.get(region).push(entry);}
-    const ordered=[...groups].sort(([a],[b])=>(a==='')-(b===''));
-    const row=entry=>`<li><button type="button" class="navigator-outline-row${entry.kind==='board'?' is-place':''}" data-nav-outline="${esc(entry.placementId)}" data-nav-row>${svg(kindIcon(entry.kind))}<span>${esc(entry.title||'Untitled')}</span></button></li>`;
-    const body=ordered.map(([region,list])=>region?`<li class="navigator-region"><span class="navigator-region-name">${esc(region)}</span><span class="navigator-count">${list.length}</span><ul>${list.map(row).join('')}</ul></li>`:list.map(row).join('')).join('');
-    const selected='<span class="navigator-selected-count" data-nav-selected hidden></span>';
-    return `<section class="navigator-section navigator-group is-outline" aria-labelledby="navigator-outline-title">${this.sectionHead('outline','On this board','canvas',entries.length,selected)}${this.sectionBody('outline',entries.length?`<ul class="navigator-outline">${body}</ul>${entries.length>OUTLINE_LIMIT?'<p class="navigator-empty">More items are on this board. Search to find them.</p>':''}`:'<p class="navigator-empty">Nothing is on this board yet.</p>')}</section>`;
+  load(view) {
+    this.loading ||= {};
+    return this.loading[view] ||= (async () => {
+      try {
+        if (view === 'recent') {
+          const [list, legacy] = await Promise.all([this.pages({group:'board', limit:PAGE}, 2000), this.legacy()]);
+          const older = legacy.map(board => ({board:{id:board.id, title:board.title, trail:[], drawnCount:0}, changed:board.changed || {}, total:0, rows:[], placementIds:[]}));
+          this.data.recent = older.length ? [...(list.entries || []), ...older].sort((a, b) => (Date.parse(b.changed.at) || 0) - (Date.parse(a.changed.at) || 0)) : list.entries || [];
+        } else if (view === 'here') this.data.here = (await this.pages({kind:'here', boardId:this.boardId, limit:PAGE}, HERE_MAX)).results.filter(row => !(row.type === 'board' && row.id === this.boardId));
+        else {
+          const [snapshot, legacy] = await Promise.all([this.client.get('/api/workspace?view=graph&covers=0'), this.legacy()]);
+          const graph = navigationGraph(snapshot, legacy), name = id => graph.boards.get(id)?.title || '', by = (a, b) => name(a).localeCompare(name(b), undefined, {numeric:true, sensitivity:'base'});
+          graph.roots.sort(by); for (const list of graph.children.values()) list.sort(by);
+          const from = new URLSearchParams(location.search).get('from');
+          this.path = (graph.parents.get(this.boardId) || []).includes(from) ? [...(graph.paths.get(from) || [from]), this.boardId] : graph.paths.get(this.boardId);
+          if (!this.data.graph) for (const id of this.path || []) this.expanded.add(id);
+          this.data.graph = graph;
+        }
+      } finally { delete this.loading[view]; }
+    })();
   }
-  renderTree({selection=true}={}){
-    try{this.outlineSignature=JSON.stringify(this.outline?.()||[]);}catch{}
-    const {rows,truncated}=navigationRows(this.graph,this.expanded,this.boardId);
-    this.renderedQuery='';
-    this.status.textContent=`${this.graph.boards.size} ${this.graph.boards.size===1?'board':'boards'} in this project`;
-    const parent=this.currentPath?.at(-2)??null,current=rows.find(row=>row.current&&!row.repeated&&row.parent===parent)||rows.find(row=>row.current&&!row.repeated)||rows.find(row=>row.current);
-    const tree=rows.map(row=>{
-      const board=this.graph.boards.get(row.id),shared=(this.graph.parents.get(row.id)||[]).length>1,here=row===current,open=this.expanded.has(row.id);
-      const hint=row.repeated?'Shared reference':shared?'Multiple parents':board.legacy?'Legacy board':'';
-      const lead=row.expandable?`<button type="button" class="navigator-disc" data-nav-expand="${esc(row.id)}" aria-expanded="${open}" aria-label="${open?'Collapse':'Expand'} ${esc(board.title)}">${svg(open?ICON.down:ICON.right)}</button>`:`<span class="navigator-branch" aria-hidden="true">${row.repeated?svg(ICON.shared):''}</span>`;
-      return `<li style="--nav-depth:${Math.min(row.depth,12)}"${here?' class="navigator-current"':''}>${lead}<a href="${boardURL(row.id,row.parent)}" data-nav-board="${esc(row.id)}" data-nav-row${here?' aria-current="page"':''} title="${esc(board.title)}"><span class="navigator-name">${esc(board.title)}</span>${hint?`<small>${hint}</small>`:''}</a></li>`;
-    }).join('');
-    const location=this.boardId?`<p class="navigator-location" title="${esc(this.path(this.boardId))}"><span class="sr-only">You are here: </span><bdi>${esc(this.path(this.boardId))}</bdi></p>`:'';
-    const boards=`${location}<nav aria-label="Project boards"><ul class="navigator-tree">${tree}</ul></nav>${truncated?'<p class="navigator-empty">More boards are available. Search by name to find them.</p>':''}${!rows.length?'<p class="navigator-empty">No boards yet.</p>':''}`;
-    this.content.innerHTML=`${this.recentMarkup()}<section class="navigator-section navigator-group is-boards" aria-labelledby="navigator-boards-title">${this.sectionHead('boards','Boards','tree',this.graph.boards.size)}${this.sectionBody('boards',boards)}</section>${this.outlineMarkup()}`;
-    if(selection)this.selected=this.currentSelection();
-    const reveal=this.revealOnRender;this.revealOnRender=false;
-    this.syncSelection({scroll:reveal,force:reveal});
+  /** Fetch what is showing, then draw it. A slower answer to an older question is dropped. */
+  async fill() {
+    if (this.query.value.trim()) return this.search();
+    const token = this.token = {}, view = this.view;
+    try { await this.load(view); this.failure = null; } catch (error) { this.failure = error; }
+    if (token === this.token && this.isOpen) this.render();
   }
-  async search({more=false}={}){
-    if(!this.graph)return;
-    clearTimeout(this.timer);this.timer=null;const token=++this.generation, query=this.query.value.trim();
-    if(!query){this.cursor=null;this.results=[];this.renderTree();return;}
-    this.status.textContent='Searching…';if(!more){this.results=[];this.content.innerHTML='';this.renderedQuery=null;}
-    const params=new URLSearchParams({query,kind:'all',sort:'title',direction:'asc',limit:'40'});
-    if(this.boardId&&this.scope!=='project'){params.set('withinBoardId',this.boardId);params.set('recursive',String(this.scope==='descendants'));}
-    if(more&&this.cursor)params.set('cursor',this.cursor);
-    try{
-      const data=this.enabled?await this.client.get(`/api/search?${params}`):{results:[],nextCursor:null};
-      if(token!==this.generation||!this.isOpen)return;
-      this.results.push(...data.results);this.cursor=data.nextCursor;
-      const legacy=[...this.graph.boards.values()].filter(board=>board.legacy&&board.title.toLowerCase().includes(query.toLowerCase())&&(this.scope==='project'||board.id===this.boardId));
-      const boardMatches=new Set(this.results.filter(row=>row.type==='board').map(row=>row.id));
-      const results=[...this.results.filter(row=>!(row.type==='item'&&row.kind==='board'&&boardMatches.has(row.childBoardId))),...legacy.map(board=>({...board,type:'board',legacy:true}))];
-      this.status.textContent=`${results.length}${this.cursor?'+':''} ${results.length===1?'match':'matches'} · ${this.scopeInput.selectedOptions[0].textContent}`;
-      const focused=more&&this.content.contains(document.activeElement);
-      this.content.innerHTML=results.map(row=>this.resultMarkup(row)).join('')+(!results.length?`<p class="navigator-empty">No matches for “${esc(query)}”. ${this.scope!=='project'?'Try Whole project or a different name.':'Try a different name or description.'}</p>`:'')+(this.cursor?'<button type="button" class="tk-btn tk-tonal navigator-more" data-nav-more data-nav-row>Load more results</button>':'')+(!this.enabled?'<p class="navigator-empty">Search includes legacy board names. Open a board to explore its experiments.</p>':'');
-      this.renderedQuery=query;
-      if(focused)this.rows().at(-1)?.focus({preventScroll:true});
-    }catch(error){if(token!==this.generation)return;this.status.textContent='Search could not finish.';this.content.innerHTML=`<p class="navigator-empty">${esc(error.message)}</p><button type="button" class="tk-btn tk-tonal navigator-more" data-nav-retry data-nav-row>Retry search</button>`;}
+  // Something changed in the project. Rows never shift under a pointer or the keyboard.
+  changed() {
+    if (!this.isOpen) return;
+    clearTimeout(this.changeTimer);
+    this.changeTimer = setTimeout(() => { if (!this.isOpen) return; if (this.inUse()) this.waiting = true; else { this.waiting = false; void this.fill(); } }, 500);
   }
-  resultMarkup(row){
-    const board=row.type==='board', locations=(row.locations||[]).filter(location=>!location.archived);
-    const inScope=location=>this.scope==='project'||location.boardId===this.boardId||this.graph.paths.get(location.boardId)?.includes(this.boardId);
-    const ordered=[...locations.filter(inScope),...locations.filter(location=>!inScope(location))];
-    const seen=new Set(),links=ordered.filter(location=>{if(seen.has(location.boardId))return false;seen.add(location.boardId);return true;});
-    const where=id=>`${svg(ICON.board)}<span>${esc(this.path(id))}</span>`;
-    const locationMarkup=board?`<a href="${boardURL(row.id)}" data-nav-board="${esc(row.id)}" data-nav-row>${where(row.id)}</a>`:links.map(location=>`<a href="${boardURL(location.boardId)}?reveal=${encodeURIComponent(location.placementId)}" data-nav-board="${esc(location.boardId)}" data-nav-placement="${esc(location.placementId)}" data-nav-row>${where(location.boardId)}</a>`).join('');
-    const kind=board?'board':row.kind||'idea';
-    return `<article class="navigator-result${board?' is-place':''}"><div class="navigator-result-head">${svg(kindIcon(kind))}<h3>${this.hl(row.title)}</h3><span class="navigator-result-kind">${esc(board?'Board':row.kind||'Idea')}</span></div>${row.description?`<p>${this.hl(row.description)}</p>`:''}<div class="navigator-result-locations">${locationMarkup||`<a href="${row.childBoardId?boardURL(row.childBoardId):`/app/item.html?item=${encodeURIComponent(row.id)}`}" ${row.childBoardId?`data-nav-board="${esc(row.childBoardId)}"`:''} data-nav-row>${row.childBoardId?'Open board':'Open item (not placed on an active board)'}</a>`}</div>${row.locationCount>locations.length?`<small>${row.locationCount} saved locations; active locations shown when available.</small>`:''}${row.legacy?'<small>Legacy board · search covers its name</small>':''}</article>`;
+  inUse() { return this.content.matches(':hover') || this.content.contains(document.activeElement); }
+  async search({more = false} = {}) {
+    clearTimeout(this.searchTimer); this.searchTimer = null;
+    const query = this.query.value.trim(), token = this.token = {};
+    if (!query) { this.results = null; this.shown = SHOW; this.render(); return this.fill(); }
+    this.panel.setAttribute('aria-busy', 'true');
+    try {
+      if (!this.data.legacy) await this.legacy();
+      const ask = kind => this.pages({query, kind, limit:kind === 'here' ? PAGE : SHOW, ...(this.boardId ? {boardId:this.boardId} : {})}, kind === 'here' ? HERE_MAX : this.shown);
+      let kind = this.filter, found = await ask(kind);
+      if (kind !== 'all' && !found.results.length) { kind = 'all'; if (found.counts?.all) found = await ask(kind); }
+      if (token !== this.token || !this.isOpen) return;
+      const old = this.data.legacy.filter(board => query.toLowerCase().split(/\s+/).every(word => board.title.toLowerCase().includes(word)))
+        .map(board => ({type:'board', id:board.id, title:board.title, legacy:true, changed:board.changed, trail:[], match:{name:true}}));
+      const counts = {...found.counts, all:(found.counts?.all || 0) + old.length, boards:(found.counts?.boards || 0) + old.length};
+      const rows = [...(['all', 'boards'].includes(kind) ? old : []), ...found.results];
+      this.filter = kind; this.failure = null;
+      this.results = {query, rows, counts, terms:found.terms || [], words:found.words || [], more:Math.max(0, (counts[kind] || 0) - rows.length)};
+    } catch (error) { if (token !== this.token) return; this.failure = error; }
+    finally { if (token === this.token) this.panel.removeAttribute('aria-busy'); }
+    if (this.isOpen) this.render({top:!more});
   }
-  async jump(placementId){
-    if(!this.reveal)return;
-    this.dismiss();
-    try{await this.reveal(placementId);}catch(error){this.status.textContent=error.message;}
+
+  // ---- Drawing ----
+  render({top = false} = {}) {
+    const finding = !!this.query.value.trim() && !!this.results, name = finding ? 'find' : this.view, list = this.lists[name], moved = this.showing !== name;
+    this.showing = name;
+    for (const [key, el] of Object.entries(this.lists)) el.hidden = key !== name;
+    const options = finding ? [['all', 'All'], ['boards', 'Boards'], ['items', 'Tinkas'], ...(this.boardId ? [['here', 'This board']] : [])] : [['recent', 'Recent'], ...(this.boardId ? [['here', 'This board']] : []), ['tree', 'All boards']];
+    this.views.setAttribute('aria-label', finding ? 'Show matches' : 'Show');
+    this.draw(this.views, options.map(([key, label]) => finding
+      ? `<button type="button" data-nav-filter="${key}" data-nav-key="filter-${key}" aria-pressed="${this.filter === key}"${this.results.counts[key] || key === 'all' ? '' : ' disabled'}>${label}<span>${this.results.counts[key] || 0}</span></button>`
+      : `<button type="button" data-nav-view="${key}" data-nav-key="view-${key}" aria-pressed="${this.view === key}">${label}</button>`).join(''));
+    const base = {boardId:this.boardId, unfolded:this.unfolded, open:this.openRuns, lit:this.selected};
+    let html = null, said = '';
+    if (this.failure) { html = '<div class="navigator-none"><p>This list could not be loaded.</p><p><button type="button" class="tk-btn tk-sm tk-tonal" data-nav-row data-nav-retry>Try again</button></p></div>'; said = 'The list could not be loaded.'; }
+    else if (finding) { const {rows, terms, more, query, words, counts} = this.results; html = rows.length ? resultsMarkup(rows, {boardId:this.boardId, terms, more, listing:this.filter === 'here'}) : nothingMarkup(query, words); said = `${count(counts[this.filter] || 0, 'match', 'matches')}, last changed first`; }
+    else if (name === 'recent' && this.data.recent) { html = recentMarkup(this.data.recent, base); said = `${count(this.data.recent.length, 'board')}, last changed first`; }
+    else if (name === 'here' && this.data.here) { html = hereMarkup(this.data.here, base); said = `${this.data.here.length} on this board, last changed first`; }
+    else if (name === 'tree' && this.data.graph) { html = treeMarkup(this.data.graph, navigationRows(this.data.graph, this.expanded, this.boardId), {expanded:this.expanded, currentId:this.boardId, currentParent:this.path?.at(-2) ?? null}); said = `${count(this.data.graph.boards.size, 'board')}, by name`; }
+    if (html !== null) this.draw(list, html);
+    this.pictures.watch();
+    if (this.status.textContent !== said) this.status.textContent = said;
+    if (html !== null && this.scrollTo != null) { this.content.scrollTop = this.scrollTo; this.scrollTo = null; } else if (top || moved) { this.content.scrollTop = 0; if (name === 'tree') list.querySelector('.navigator-current')?.scrollIntoView({block:'nearest'}); }
+    const here = finding && this.filter === 'here' && !this.failure;
+    if (here || this.dimmed) this.board?.dim?.(here ? this.results.rows.flatMap(row => [row.id, row.match?.decorationId]).filter(Boolean) : null);
+    this.dimmed = here;
   }
-  async follow(link){
+  // Keyed, so pictures, focus and the pointer's row stay put while the list changes around them.
+  draw(el, html) { const template = document.createElement('template'); template.innerHTML = html; reconcileChildren(el, template.content); }
+  // The board's selection lights its rows in This board; the first scrolls into view inside the panel only.
+  syncSelection({scroll = false} = {}) {
+    if (!this.isOpen || this.showing !== 'here') return;
+    let first = null;
+    for (const row of this.lists.here.querySelectorAll('[data-nav-point]')) { const on = this.selected.has(row.dataset.navPoint); row.classList.toggle('is-selected', on); if (on) first ||= row; }
+    if (!scroll || !first || this.inUse()) return;
+    const box = this.content.getBoundingClientRect(), rect = first.getBoundingClientRect();
+    if (rect.top < box.top + 28) this.content.scrollTop += rect.top - box.top - 32; else if (rect.bottom > box.bottom) this.content.scrollTop += rect.bottom - box.bottom + 8;
+  }
+
+  // ---- Using it ----
+  rows() { return [...this.content.querySelectorAll('[data-nav-row]')].filter(el => el.offsetParent !== null); }
+  bindPanel() {
+    this.pin.onclick = () => this.setDocked(!this.docked);
+    // While it is only showing, pressing a button in it leaves the typing focus where it was.
+    this.panel.addEventListener('mousedown', event => { if (this.state === 'peek' && event.target.closest('button,a')) event.preventDefault(); });
+    this.query.addEventListener('focus', () => this.hold()); this.query.addEventListener('pointerdown', () => this.hold());
+    this.query.addEventListener('input', () => {
+      this.hold();
+      if (!this.results && this.query.value.trim()) this.filter = this.view === 'here' ? 'here' : 'all';
+      this.shown = SHOW; this.token = {}; clearTimeout(this.searchTimer);
+      if (!this.query.value.trim()) void this.search(); else this.searchTimer = setTimeout(() => this.search(), SEARCH_MS);
+    });
+    this.views.addEventListener('click', event => {
+      const {navView, navFilter} = event.target.closest('button')?.dataset || {};
+      if (navView) { this.view = navView; this.failure = null; this.render({top:true}); void this.fill(); }
+      if (navFilter) { this.filter = navFilter; this.shown = SHOW; void this.search(); }
+    });
+    this.content.addEventListener('click', event => {
+      // The date sits above the row's link for its own hover text; a click there is still the row's.
+      if (event.target.closest('.navigator-when')) { event.target.closest('.navigator-row').querySelector('.navigator-go').click(); return; }
+      const t = event.target.closest('[data-nav-board],[data-nav-row],[data-nav-expand]'); if (!t) return;
+      const d = t.dataset, toggle = (set, id) => { set.has(id) ? set.delete(id) : set.add(id); this.render(); };
+      if (t.tagName === 'A') { if (!d.navBoard || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); void this.follow(t).catch(error => { this.status.textContent = error.message; }); }
+      else if (d.navOpen) { toggle(this.openRuns, d.navOpen); if (this.openRuns.has(d.navOpen)) this.showRun(d.navOpen); }
+      else if (d.navUnfold) { const next = t.previousElementSibling; toggle(this.unfolded, d.navUnfold); if (!t.isConnected && document.activeElement === document.body) (next?.isConnected ? next.nextElementSibling : this.content).querySelector?.('[data-nav-row]')?.focus({preventScroll:true}); }
+      else if (d.navExpand) toggle(this.expanded, d.navExpand);
+      else if (d.navMore !== undefined) { this.shown += SHOW * 2; void this.search({more:true}); }
+      else if (d.navTry) { this.query.value = d.navTry; this.filter = 'all'; void this.search(); this.query.focus({preventScroll:true}); }
+      else if (d.navClear !== undefined) { this.query.value = ''; this.view = 'recent'; void this.search(); this.query.focus({preventScroll:true}); }
+      else if (d.navRetry !== undefined) void this.fill();
+    });
+    const point = id => { if (id !== this.pointed) this.board?.point?.(this.pointed = id); };
+    this.content.addEventListener('pointerover', event => point(event.target.closest('[data-nav-point]')?.dataset.navPoint || null));
+    this.content.addEventListener('pointerleave', () => { point(null); if (this.waiting) this.changed(); });
+  }
+  // Typing over a peek, with nothing else to type into, searches from the first character, and
+  // no key acts on the board underneath. Space first does nothing; chords keep their meaning.
+  // Also called for keys pressed in an opened Tinka's own pages, which keep all but text.
+  typed(event, {frame = false} = {}) {
+    if (this.state !== 'peek' || event.metaKey || event.ctrlKey || event.altKey) return false;
+    const target = frame ? event.target : document.activeElement, inside = this.panel.contains(target);
+    if (target?.closest?.(TYPING) || this.modalOpen() || this.board?.busy?.()) return false;
+    const composing = event.isComposing || event.keyCode === 229 || event.key === 'Dead', text = composing || [...event.key || ''].length === 1;
+    if (!text || event.key === ' ') {
+      if (frame || inside || !(event.key === ' ' || /^(Arrow.+|Delete|Backspace|Enter)$/.test(event.key)) || this.toggles().includes(target) && event.key === 'Enter') return false;
+      event.preventDefault(); event.stopImmediatePropagation(); return true;
+    }
+    event.stopImmediatePropagation();
+    if (event.repeat) { event.preventDefault(); return true; }
+    if (event.key === '/') { event.preventDefault(); this.focusSearch(); return true; }
+    this.hold(); this.query.focus({preventScroll:true}); this.query.setSelectionRange(this.query.value.length, this.query.value.length);
+    // The browser types this character into the field just focused; from another page it cannot.
+    if (frame && !composing) { event.preventDefault(); this.query.setRangeText(event.key, this.query.value.length, this.query.value.length, 'end'); this.query.dispatchEvent(new Event('input', {bubbles:true})); }
+    return true;
+  }
+  // A run opened low in the list scrolls just enough to be seen, never past its own row.
+  showRun(id) {
+    const row = this.lists.recent.querySelector(`[data-nav-key="recent-${CSS.escape(id)}"]`), run = row?.querySelector('.navigator-run');
+    if (!run) return;
+    const box = this.content.getBoundingClientRect(), below = run.getBoundingClientRect().bottom + 8 - box.bottom, above = row.getBoundingClientRect().top - box.top - 32;
+    if (below > 0 && above > 0) this.content.scrollTop += Math.min(below, above);
+  }
+  bindKeys() {
+    this.query.addEventListener('keydown', event => {
+      if (event.key === 'ArrowDown') { const first = this.rows()[0]; if (first) { event.preventDefault(); first.focus(); } }
+      else if (event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault(); const query = this.query.value.trim(), first = () => this.lists.find.querySelector('a[data-nav-row]')?.click();
+        if (!query) return;
+        if (this.results?.query === query && !this.searchTimer) first(); else this.search().then(() => { if (this.isOpen && this.results?.query === query) first(); });
+      }
+    });
+    this.content.addEventListener('keydown', event => {
+      const row = event.target.closest('[data-nav-row]'); if (!row) return;
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        const rows = this.rows(), index = rows.indexOf(row), next = event.key === 'ArrowDown' ? rows[index + 1] : index > 0 ? rows[index - 1] : this.query;
+        event.preventDefault(); next?.focus({preventScroll:true}); if (next !== this.query) next?.scrollIntoView?.({block:'nearest'});
+      } else if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+        const branch = row.matches('[data-nav-open]') ? row : row.closest('li')?.querySelector('[data-nav-expand]');
+        if (branch && (branch.getAttribute('aria-expanded') === 'true') === (event.key === 'ArrowLeft')) { event.preventDefault(); branch.click(); }
+      }
+    });
+    document.addEventListener('keydown', event => {
+      const active = document.activeElement, inside = this.panel.contains(active);
+      if (event.key === 'Escape' && this.isOpen && !event.isComposing) {
+        if (!inside && (this.dockedNow() || this.modalOpen())) return;
+        event.preventDefault(); event.stopImmediatePropagation();
+        if (this.query.value) { this.query.value = ''; void this.search(); this.query.focus({preventScroll:true}); }
+        else if (this.dockedNow()) this.button.focus({preventScroll:true}); else this.hide();
+      } else if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key?.toLowerCase() === 'k') {
+        if (active && !inside && active.closest?.(EDITING) || this.modalOpen()) return;
+        event.preventDefault(); event.stopImmediatePropagation(); this.focusSearch();
+      }
+    }, true);
+  }
+  // A Tinka is shown on its board; a board opens, framing whatever changed there last.
+  async follow(link) {
+    const {navBoard:target, navRun, navPlacement, navDrawing} = link.dataset;
+    const ids = navRun ? this.data.recent?.find(entry => entry.board.id === navRun)?.placementIds || [] : navPlacement ? [navPlacement] : [];
     await this.beforeNavigate();
-    if(link.dataset.navBoard===this.boardId){this.dismiss();if(link.dataset.navPlacement&&this.reveal)await this.reveal(link.dataset.navPlacement);return;}
-    if(!this.dockedNow())this.hide();
+    if (target === this.boardId && this.board) {
+      if (!this.dockedNow()) this.hide({restoreFocus:false});
+      if (navDrawing) return this.board.revealDrawing(navDrawing);
+      return ids.length > 1 ? this.board.revealRun(ids) : ids.length ? this.board.reveal(ids[0]) : this.board.fit();
+    }
+    write(sessionStorage, this.runKey, ids.length > 1 || navDrawing ? {boardId:target, ids, drawing:navDrawing || null} : null);
+    this.keep(); if (!this.dockedNow()) this.hide({restoreFocus:false});
     location.assign(link.href);
   }
+  /** What a row asked this newly opened board to show; read once. */
+  arrival() { const run = read(sessionStorage, this.runKey, null); write(sessionStorage, this.runKey, null); return run?.boardId === this.boardId ? run : null; }
 }

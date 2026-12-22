@@ -41,6 +41,8 @@ try{
   await page.reload();await cards.nth(2).waitFor();assert.equal(await page.locator('[data-home-layout=canvas]').getAttribute('aria-pressed'),'true');assert.deepEqual(await saved(),aligned);
   await page.locator('[data-home-undo]').click();await wait(async()=>Object.keys(await saved()).length===0);await page.locator('[data-home-redo]').click();await wait(async()=>Object.keys(await saved()).length===3);assert.deepEqual(await saved(),aligned);
   // Grid restores normal order without changing any saved geometry; Arrange stays available.
+  // The view buttons wait for the redo to finish; Undo is available again once it has.
+  await page.locator('[data-home-undo]:enabled').waitFor();
   await page.locator('[data-home-layout=grid]').click();await select();assert(await bar.getByRole('button',{name:'Arrange',exact:true}).isVisible());assert.deepEqual(await saved(),aligned);
   await page.reload();await cards.nth(2).waitFor();assert.equal(await page.locator('[data-home-layout=grid]').getAttribute('aria-pressed'),'true');
   await page.locator('[data-home-layout=canvas]').click();await select();await bar.getByRole('button',{name:'Arrange',exact:true}).click();await page.getByRole('button',{name:'Tidy into grid',exact:true}).click();await wait(async()=>JSON.stringify(await saved())!==JSON.stringify(aligned));

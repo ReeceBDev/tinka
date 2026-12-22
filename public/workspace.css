@@ -40,21 +40,6 @@
   background: var(--accent-soft);
   border-color: #b5c4a5;
 }
-.workspace-search {
-  flex: 1;
-  min-width: 155px;
-  max-width: 360px;
-}
-.workspace-search input {
-  width: 100%;
-  min-height: 44px;
-  border: 1px solid #c6cfbb;
-  border-radius: 6px;
-  background: #fafbf6;
-  color: inherit;
-  padding: 10px 12px;
-  font-size: 12px;
-}
 .workspace-selection {
   display: flex;
   align-items: center;
@@ -843,11 +828,6 @@ html[data-theme="night"] .item-representation p {
     font-size: 11px;
     padding: 7px 9px;
   }
-  .workspace-search {
-    order: 2;
-    flex-basis: 100%;
-    max-width: none;
-  }
   .workspace-selection {
     padding: 6px 10px;
     gap: 4px;
@@ -1255,7 +1235,7 @@ html[data-theme="night"] .item-representation p {
 .edit-tools .tk-btn { min-width:var(--edit-tool-size); width:var(--edit-tool-size); min-height:38px; height:38px; padding:0; border:0; margin:0; display:grid; place-items:center; }
 .edit-tools .tk-btn[aria-pressed=true] { background:var(--accent-soft); color:var(--accent-text); }
 .edit-tools svg, .edit-tools-toggle svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-body.navigator-docked :is(.edit-tools, .edit-tools-handle) { left:calc((100vw + var(--navigator-dock-width,340px))/2); }
+body.navigator-docked :is(.edit-tools, .edit-tools-handle) { left:calc((100vw + var(--navigator-dock-width,400px))/2); }
 /* Tucked away, the tools are a small handle where the rail sits; hover or tap opens the rail. */
 .edit-tools:not([hidden]):not(.edit-tools-pinned) { animation: edit-tools-rise .16s var(--ease); }
 @keyframes edit-tools-rise { from { opacity:0; transform:translate(-50%,8px); } }
@@ -1293,7 +1273,6 @@ body.navigator-docked :is(.edit-tools, .edit-tools-handle) { left:calc((100vw + 
 /* HEADER / NAV: board organization lives in the Tools drawer. */
 .workspace-board .canvas-header{z-index:5}
 .board-info .workspace-toolbar{position:static;border:0;border-bottom:1px solid var(--line);padding:0 0 16px;margin:0 0 16px;gap:8px}
-.board-info .workspace-search{flex-basis:100%;max-width:none;order:2}
 .board-info #workspace-add{min-height:44px;font-size:13px;background:var(--soft);margin-right:auto}
 .canvas-header .workspace-parent{flex:none;display:inline-flex;align-items:center;min-height:44px;max-width:none;overflow:visible;font:12px/1.4 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;white-space:nowrap}
 

@@ -41,7 +41,7 @@ try{
  await page.locator('#board-info-toggle').click();await page.locator('#board-info').waitFor();
  const panel=await page.locator('#board-info').boundingBox();assert.ok(panel.x+panel.width>1440-12&&panel.x>1440/2,'Board Inspector opens on the right');
  // Built like the opened Tinka's Inspector: the board's name first, every section on one 16px edge, nothing wider than the panel.
- const layout=await page.locator('#board-info').evaluate(p=>{const r=p.getBoundingClientRect();const shown=[...p.querySelectorAll('h2,h3,.inspector-choice,.workspace-search input,.inspector-row,.inspector-row-btn,#board-description')].filter(e=>e.getClientRects().length);return {name:p.querySelector('.board-info-body h2')?.id,lefts:[...new Set(shown.map(e=>Math.round(e.getBoundingClientRect().left-r.left)))],overflow:p.scrollWidth>p.clientWidth,sections:[...p.querySelectorAll('.inspector-sec > h3')].map(h=>h.firstChild.textContent.trim()),appearanceWide:Math.round(p.querySelector('.inspector-appearance .tk-seg').getBoundingClientRect().width)>=Math.round(r.width-32)};});
+ const layout=await page.locator('#board-info').evaluate(p=>{const r=p.getBoundingClientRect();const shown=[...p.querySelectorAll('h2,h3,.inspector-choice,.inspector-row,.inspector-row-btn,#board-description')].filter(e=>e.getClientRects().length);return {name:p.querySelector('.board-info-body h2')?.id,lefts:[...new Set(shown.map(e=>Math.round(e.getBoundingClientRect().left-r.left)))],overflow:p.scrollWidth>p.clientWidth,sections:[...p.querySelectorAll('.inspector-sec > h3')].map(h=>h.firstChild.textContent.trim()),appearanceWide:Math.round(p.querySelector('.inspector-appearance .tk-seg').getBoundingClientRect().width)>=Math.round(r.width-32)};});
  assert.deepEqual(layout,{name:'board-info-heading',lefts:[16],overflow:false,sections:['View','Filter','Edit','Feedback','Appearance','Help'],appearanceWide:true},'Board Inspector layout');
  await clickBlank();assert.equal(await page.locator('#board-info').isVisible(),false,'Click-away closes the board Inspector');
  await page.locator('#board-info-toggle').click();await page.keyboard.press('Escape');
@@ -72,10 +72,10 @@ try{
  await page.locator('.workspace-tile-menu [data-tile-menu="details"]').click();await inspector.waitFor();await page.keyboard.press('Escape');await page.keyboard.press('Escape');assert.equal(await page.locator('.workspace-card.selected').count(),0);
  await card(a).locator('h3 button').click({modifiers:['Shift']});await page.locator('#viewport').focus();await page.keyboard.press('ControlOrMeta+i');await inspector.waitFor();
  assert.match(await inspector.getAttribute('aria-label'),/Quiet onboarding/);await page.keyboard.press('Escape');await page.keyboard.press('Escape');
- // Board-tiles are places with a serif name, a window and a readable edited date.
+ // Board-tiles are places with a serif name, a window and its changed date in its name.
  const tile=page.locator('.workspace-board-tile.workspace-place-only');assert.equal(await tile.count(),1);
- assert.match(await tile.locator('.workspace-place-meta').innerText(),/Board · 1 item · edited just now/);
- assert.ok(await tile.locator('.workspace-place-meta time[data-rel][datetime][title]').count());
+ assert.match(await tile.locator('.workspace-place-meta').innerText(),/^Board · 1 item$/);
+ assert.match(await tile.locator('[data-open],.workspace-preview-launch').first().getAttribute('aria-label'),/changed .*\d{4}/);
  assert.match(await tile.locator('h3').evaluate(el=>getComputedStyle(el).fontFamily),/serif/);
  // The view pill: − · % · + · Fit, and a browser-local Dots / Grid / Plain choice per board.
  const pct=async()=>Number((await page.locator('#zoom-menu-toggle').innerText()).replace('%',''));

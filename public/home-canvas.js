@@ -1,5 +1,6 @@
 import {arrangePositions,arrangeMenuMarkup,arrangeMenuKeys,ARRANGE_ICON} from './arrange.js';
 import {showFailure,toast} from './workspace.js';
+import {SORT_LABELS,homeView} from './workspace-home.js';
 const copy=value=>structuredClone(value || {});
 const same=(a,b)=>JSON.stringify(a || {})===JSON.stringify(b || {});
 // Home has board memberships rather than canonical placements. Its optional
@@ -56,7 +57,7 @@ export class HomeCanvas {
     this.grid.dataset.homeCanvas=String(canvas);
     for(const button of document.querySelectorAll('.home-sort button')){button.disabled=canvas;button.title=canvas?'Choose Grid to sort boards':'';}
     if(canvas)document.getElementById('sort-label').textContent='saved arrangement';
-    else document.getElementById('sort-label').textContent=({created:'newest first',updated:'recently edited first',az:'A to Z'})[document.querySelector('.home-sort [aria-pressed=true]')?.dataset.sort || 'created'];
+    else document.getElementById('sort-label').textContent=SORT_LABELS[homeView.sort];
     for(const card of this.cards()){
       const box=this.positions[card.dataset.homeBoard];
       card.style.cssText=canvas?`position:absolute;left:${box.x}px;top:${box.y}px;width:${box.width}px;height:${box.height}px`:'';
@@ -71,6 +72,7 @@ export class HomeCanvas {
     for(const button of this.controls.querySelectorAll('[data-home-layout]'))button.setAttribute('aria-pressed',String(button.dataset.homeLayout===this.mode));
     this.controls.querySelector('[data-home-undo]').disabled=this.busy || !this.undo.length;
     this.controls.querySelector('[data-home-redo]').disabled=this.busy || !this.redo.length;
+    this.host.tagAges();
   }
   objects(){return this.editableCards().filter(card=>this.host.selected.has(card.dataset.homeItem)).map(card=>({id:card.dataset.homeBoard,box:this.positions[card.dataset.homeBoard]}));}
   arrangeButton(){return this.objects().length>=2?`<button type="button" class="tk-btn tk-sm" data-home-action="arrange" aria-haspopup="dialog" aria-expanded="false">${ARRANGE_ICON}<span>Arrange</span></button>`:'';}

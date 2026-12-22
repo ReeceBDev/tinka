@@ -315,26 +315,40 @@ Tiles rest quietly, showing state badges (favorite, notes, your vote) and one �
 hover, keyboard focus or a single selection a small floating toolbar over the preview offers Open,
 Comments, Vote (only once the item has a vote; Details… always offers it), Favorite and ⋯ Actions, and a selection circle appears at the
 top-left corner. Board-tiles are places: stacked sheets, a recessed window onto
-their contents, a serif name, "Board · N items · edited …" and an **Open board**
+their contents, a serif name, "Board · N items" and an **Open board**
 cue on hover. Dates everywhere use one readable format — "just now", "5 min ago",
 "2 hours ago", "Yesterday, 3:40 PM", "Sat, 9:12 AM", "Oct 21", "Oct 28, 2025" —
 with the exact time on hover.
 
-Open **Navigator** (⌘/Ctrl-K, /, the left top-bar button or Find) from Home or any
-board to explore the project’s board tree and find named items. It floats beside
-the work at the left without locking the board; click-away or Escape closes it,
-and **Keep open** docks it (remembered in this browser). Search comes first, then
-recently visited boards, the board tree and an outline of the current board's
-items grouped by region. Current ancestors expand automatically and the current
-board is marked once. Boards and On this board are separate, collapsible sections; selecting tiles on
-the board lights their rows in the outline and scrolls the first into view. Shared boards retain their separate parent references. Search names
-and descriptions across **Whole project**, **This board**, or **This board and
-descendants**. Results show the item type and board path; choose a location to
-open that exact board and reveal its placement at a useful zoom. Search does not
-hide cards on the canvas. The Inspector's Filter remains a separate view filter.
-Legacy boards appear in the tree and can be found by board name; legacy experiment
-contents are not included in project search. Escape clears the search, then closes
-Navigator and returns focus.
+Rest the pointer on the **Navigator** button at the far left of the top bar to see
+what changed last; move away and it closes. Click it, or press ⌘/Ctrl-K or /, to
+keep it open and search; click again, press Escape or click elsewhere to close it.
+Hovering never takes the cursor out of what you are typing; with nothing else to type
+into, just start typing to search. The pin docks it and the
+board makes room (remembered in this browser; wide windows only).
+
+- **Recent** lists boards by their newest change, with a picture, what happened and
+  when. Changes close together are one run: "Added 13 Tinkas" opens the list in
+  place, and choosing the row goes to the board, frames everything that changed and
+  rings it for a moment.
+- **This board** lists its Tinkas and boards, newest first. Pointing at a row
+  outlines its card; cards selected on the board light their rows.
+- **All boards** is the board tree by name, open to the board you are on. Shared
+  boards keep their separate parent references.
+
+Search finds names, descriptions, places and text drawn on boards. Every word must
+appear, in any order; names come first, then mentions, newest first. **All**,
+**Boards**, **Tinkas** and **This board** narrow it. This board dims the cards that
+do not match and never hides or moves one. Choosing a result opens its board and puts
+the focus on the card. Legacy boards can be found by board name; legacy experiment
+contents are not searched.
+
+**Dates on cards.** Cards on a board and on Home carry the date they last changed on
+their top edge, and the newest are marked in green. Point at a date for the exact
+times; "No later than" means the record could be a move rather than an edit. When
+there is little room the time goes first, then the date; the newest keeps a mark.
+When every card would read the same, the status line says it once instead. Moving,
+resizing, starring and commenting do not count as changes.
 
 New visual items use Full preview automatically, with a 720 × 560 placement;
 title-only ideas use Compact card. Agents and the Add form use the same defaults.
@@ -781,18 +795,19 @@ Config, boards, notes, logs, and PID state must stay outside the app directory. 
 
 See [operations](docs/README.md), [release packaging](docs/RELEASE.md), and [maintainer guidance](AGENTS.md). Tinka is open source under the [MIT License](LICENSE).
 
-Boards on Home appear newest-created first, including graph and legacy boards
-together. Nested board cards in Grid use the child board’s creation date within
+Boards on Home appear last-changed first, including graph and legacy boards
+together. A board's Grid keeps the board's own order unless you choose **Last
+changed** or **Name** at its top; that is only a view, remembered in this browser.
+In board order, nested board cards use the child board’s creation date within
 each retained round, sorting only among board-card slots. Other items, Canvas
 geometry, saved review order and reader comparison order stay intact. Renames,
 notes and edits do not change this display order. Equal dates retain source order;
 boards with missing or invalid dates follow dated boards in source order.
-Each Home card's window is a miniature of the board — its regions and tiles at their real positions, with saved images and a few live HTML thumbnails — or, for boards too sprawling to read that small, a collage of four items; the same window appears on board-tiles inside boards. Select Home cards the same way as tiles: the corner circle, Shift/⌘/Ctrl-click or a drag box on empty space, then act from the floating selection bar. Every Home card shows when the board was created ("Created 2 hours ago"), a
-quieter "edited …" line when it changed later, and a neutral **New** marker for
-boards created in the last 24 hours. Find filters the cards by name or
-description (/ focuses it), and the sort control offers **Newest** (the default),
-**Recently edited** and **A–Z**; the choice is remembered in this browser and the
-primary date always matches it.
+Each Home card's window is a miniature of the board — its regions and tiles at their real positions, with saved images and a few live HTML thumbnails — or, for boards too sprawling to read that small, a collage of four items; the same window appears on board-tiles inside boards. Select Home cards the same way as tiles: the corner circle, Shift/⌘/Ctrl-click or a drag box on empty space, then act from the floating selection bar. Every Home card carries the date anything
+on its board last changed, and a neutral **New** marker for boards created in the
+last 24 hours. Find opens the search panel (/ or ⌘/Ctrl-K), and the sort control
+offers **Last changed** (the default), **Newest created** and **Name**; the choice is
+remembered in this browser.
 
 Tile surfaces use opaque tonal stone in Light and green-stone in Dark, with
 14-unit host insets and no decorative resting outline. Authored preview content

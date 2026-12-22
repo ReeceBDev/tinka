@@ -20,8 +20,9 @@ import {coverMarkup, observeCovers} from "./board-covers.js";
 import {eventFiles,hasFileDrag,validateImportFiles,importLayout,pdfSupported,pdfPreviewURL} from "./file-import.js";
 import {CutIntent} from "./cut-intent.js";
 import {MovementHistory} from "./movement-history.js";
-import {timeHTML} from "./relative-dates.js";
 import {navigationGraph} from "./navigator-graph.js";
+import {sameDayWords,lastChanged,planAges,layoutAges,applyAges,drawnObstacles,ageTip,ageName,ageTagHTML,holds} from "./age-tags.js";
+import {timeHTML,everyMinute,installDateTooltip} from "./relative-dates.js";
 import {isMacPlatform,stepModifierLabel} from "./reader-keys.js";
 import {snapBox,boundsOf,snapDisabled,GuideLayer} from "./snap-guides.js";
 import {stackRanks,stackRef} from "./stacking.js";
@@ -148,11 +149,11 @@ export class WorkspaceBoard {
     this.guides = new GuideLayer();
     this.cutIntent = new CutIntent(config.workspaceId,snapshot.workspaceId,()=>this.syncCutMarks());
     this.filters = {
-      search: "",
       favorites: false,
-      recent: false,
       archive: false,
     };
+    this.gridSort = "board"; this.gridSortKey = `tinka/${config.workspaceId}/${snapshot.id}/grid-sort`;
+    try { const sort = localStorage.getItem(this.gridSortKey); if (["changed", "name"].includes(sort)) this.gridSort = sort; } catch {}
     this.mode = "canvas";
     try {
       const stored = localStorage.getItem(
@@ -216,19 +217,6 @@ export class WorkspaceBoard {
       const archived = !!(p.archivedAt || item.archivedAt);
       if (this.filters.archive ? !archived : archived) continue;
       if (this.filters.favorites && !item.review?.star) continue;
-      if (
-        this.filters.recent &&
-        Date.now() - Date.parse(item.createdAt) > 42 * 86400000
-      )
-        continue;
-      if (
-        this.filters.search &&
-        ![item.title, item.description, item.content?.text, item.preview?.text]
-          .join(" ")
-          .toLowerCase()
-          .includes(this.filters.search.toLowerCase())
-      )
-        continue;
       const roundId = p.roundId || item.legacy?.roundId || "items";
       if (!roundMap.has(roundId))
         roundMap.set(roundId, {
@@ -281,7 +269,7 @@ export class WorkspaceBoard {
       "Board canvas: scroll to pan, pinch or Control-scroll to zoom; drag a card to move it or drop it into a board",
     );
     $("help-panel").innerHTML =
-      "<strong>Make yourself at home.</strong> Scroll with your mouse or trackpad, or swipe the background on a touch screen, to move around Canvas; Shift-scroll moves sideways. Pinch, or hold Control or ⌘ while scrolling, to zoom. Drag a card’s body to move it; drop inside a highlighted board to move the item into it. Escape cancels a drag. Notes and buttons keep their usual behavior. A click opens a preview. Select an item and use arrow keys to move it, or drag its corner to resize. Move… in the selection toolbar also moves items into boards. Double-click text or a region label to edit it. Grid shows newer boards first, keeping other items in comparison order. Open an item to try it, then step with Previous, Next or the dots. Escape returns here. Stars and notes follow the item across references.";
+      "<strong>Make yourself at home.</strong> Scroll with your mouse or trackpad, or swipe the background on a touch screen, to move around Canvas; Shift-scroll moves sideways. Pinch, or hold Control or ⌘ while scrolling, to zoom. Drag a card’s body to move it; drop inside a highlighted board to move the item into it. Escape cancels a drag. Notes and buttons keep their usual behavior. A click opens a preview. Select an item and use arrow keys to move it, or drag its corner to resize. Move… in the selection toolbar also moves items into boards. Double-click text or a region label to edit it. Grid starts in board order, with newer boards first; sort it by Last changed or Name without changing the board. The tag on a card’s top edge says when it last changed; the newest is green, and pointing at a tag gives the exact time. Open an item to try it, then step with Previous, Next or the dots. Escape returns here. Stars and notes follow the item across references.";
     const bar = document.createElement("section");
     $("help-panel").append(" Use ⌘/Ctrl-X to cut selected Tinkas, then paste on another board to move them together. Originals stay safe until paste succeeds. Escape or ⌘/Ctrl-Z cancels a pending cut; text fields keep their normal cut.");
     $("help-panel").append(" Copy selected Tinkas with ⌘/Ctrl-C, then paste here or in another board with ⌘/Ctrl-V. Copies retain their arrangement and use the same files. A pasted link gets a saved representation; pasted text becomes a document. Undo also reverses paste. Text fields keep their normal clipboard.");
@@ -291,7 +279,7 @@ export class WorkspaceBoard {
     bar.id = "workspace-toolbar";
     bar.className = "workspace-toolbar";
     bar.setAttribute("aria-label", "Organize this board");
-    bar.innerHTML = `<div class="workspace-segments"><button data-mode="grid">Grid</button><button data-mode="canvas">Canvas</button></div><label class="workspace-search"><span class="sr-only">Filter visible canvas items</span><input type="search" placeholder="Filter this canvas…" id="workspace-search"></label><button id="workspace-favorites" aria-pressed="false">☆ Favorites</button><button id="workspace-recent" aria-pressed="false">Last 6 weeks</button><button id="workspace-archive" aria-pressed="false">Archive</button><button id="workspace-owner" hidden>Open primary content</button><button id="workspace-retry-drafts" hidden>Retry unsaved feedback</button><button id="workspace-recover-text" hidden>Recover unsaved text</button>`;
+    bar.innerHTML = `<div class="workspace-segments"><button data-mode="grid">Grid</button><button data-mode="canvas">Canvas</button></div><button id="workspace-favorites" aria-pressed="false">☆ Favorites</button><button id="workspace-archive" aria-pressed="false">Archive</button><button id="workspace-owner" hidden>Open primary content</button><button id="workspace-retry-drafts" hidden>Retry unsaved feedback</button><button id="workspace-recover-text" hidden>Recover unsaved text</button>`;
     $("board-info").prepend(bar);
     const add = document.createElement("button");
     add.id = "workspace-add";
@@ -359,13 +347,8 @@ export class WorkspaceBoard {
     document
       .querySelectorAll("[data-mode]")
       .forEach((b) => (b.onclick = () => this.setMode(b.dataset.mode)));
-    $("workspace-search").oninput = (e) => {
-      this.filters.search = e.target.value;
-      this.rebuild();
-    };
     for (const [id, key] of [
       ["workspace-favorites", "favorites"],
-      ["workspace-recent", "recent"],
       ["workspace-archive", "archive"],
     ])
       $(id).onclick = () => {
@@ -384,6 +367,8 @@ export class WorkspaceBoard {
       this.toggleOccurrence({placementId:id});
     }, true);
     document.addEventListener("click", (e) => {
+      const sort = e.target.closest("[data-grid-sort]");
+      if (sort) this.setGridSort(sort.dataset.gridSort);
       const select = e.target.closest("[data-placement-select]"),
         context = e.target.closest("[data-item-controls]"),
         edit = e.target.closest("[data-edit-item]"),
@@ -409,6 +394,8 @@ export class WorkspaceBoard {
     $("workspace-retry-drafts").hidden = !this.pendingReview.size;
     $("workspace-retry-drafts").onclick = () => this.saveReview([], {});
     window.addEventListener("pagehide", () => this.persistDrafts());
+    installDateTooltip();
+    everyMinute(() => this.syncAges({ refresh:true }));
     this.whiteboard = new Whiteboard(this);
     this.whiteboard.mount();
     if (!this.hooks.viewOnly) {
@@ -469,7 +456,7 @@ export class WorkspaceBoard {
     const segments = pick(".workspace-segments");
     if (segments) { segments.classList.add("tk-seg"); segments.setAttribute("role", "group"); segments.setAttribute("aria-label", "Layout"); }
     const tonal = nodes => nodes.filter(Boolean).forEach(node => (node.matches("button") ? [node] : [...node.querySelectorAll("button")]).forEach(button => button.classList.add("tk-btn", "tk-sm", "tk-tonal")));
-    const toggles = [pick("#workspace-favorites"), pick("#workspace-recent"), pick("#workspace-archive")];
+    const toggles = [pick("#workspace-favorites"), pick("#workspace-archive")];
     tonal(toggles);
     const edits = [pick(".workspace-history-actions"), pick(".workspace-clipboard-actions"), pick("#workspace-owner"), pick("#workspace-retry-drafts"), pick("#workspace-recover-text")];
     tonal(edits);
@@ -482,7 +469,7 @@ export class WorkspaceBoard {
     const image = boardBackground.querySelector("[data-background-image]");
     image.onclick = () => this.backgroundImageDialog(image);
     const view = section("View", "", [choice("Layout", segments), choice("Canvas pattern", pattern), boardBackground], "inspector-view");
-    const filter = section("Filter", "", [pick(".workspace-search"), row("inspector-toggles", toggles)], "inspector-filter");
+    const filter = section("Filter", "", [row("inspector-toggles", toggles)], "inspector-filter");
     const order = document.createElement("button"); order.type = "button"; order.className = "tk-btn tk-sm tk-tonal";
     order.textContent = "Comparison order…"; order.onclick = () => this.orderForm();
     const edit = section("Edit", "", [row("inspector-edit-row", [...edits, order])], "inspector-edit");
@@ -642,20 +629,71 @@ export class WorkspaceBoard {
     }
     location.href = `/boards/${encodeURIComponent(id)}/?from=${encodeURIComponent(this.snapshot.id)}`;
   }
+  clearFilters() {
+    this.filters = {favorites:false,archive:false};
+    for (const id of ["workspace-favorites","workspace-archive"]) $(id).setAttribute("aria-pressed","false");
+  }
+  revealable(id) {
+    const placement=this.snapshot.placements.find(p=>p.id===id&&!p.removedAt&&!p.archivedAt&&!p.deletedAt), item=this.snapshot.items[placement?.itemId];
+    return placement&&item&&!item.archivedAt&&!item.deletedAt ? placement : null;
+  }
   async revealPlacement(id) {
-    const placement=this.snapshot.placements.find(p=>p.id===id&&!p.removedAt&&!p.archivedAt&&!p.deletedAt);
-    const item=this.snapshot.items[placement?.itemId];
-    if(!placement||!item||item.archivedAt||item.deletedAt){toast('This item is no longer visible on this board. Open Navigator to find its current location.');return;}
-    this.filters={search:'',favorites:false,recent:false,archive:false};
-    $('workspace-search').value='';
-    for(const name of ['favorites','recent','archive'])$(`workspace-${name}`).setAttribute('aria-pressed','false');
+    const placement=this.revealable(id), item=this.snapshot.items[placement?.itemId];
+    if(!placement){toast('This Tinka is no longer visible on this board. Search to find where it is now.');return;}
+    this.clearFilters();
     this.revealedPlacement=id;
     this.hooks.closeReader();this.selection=new Set([id]);this.rebuild();
     await new Promise(resolve=>requestAnimationFrame(resolve));
-    const card=$('world').querySelector(`[data-placement="${CSS.escape(id)}"]`);
-    if(this.mode==='canvas')this.recenterRevealed();else card?.scrollIntoView({block:'center'});
+    if(this.mode==='canvas')this.recenterRevealed();
+    this.ringRevealed([id]);
     toast(`Found ${item.title} on ${this.snapshot.title}.`);
-    if(card){this.revealFlash=id;card.classList.add('navigator-revealed');card.querySelector('[data-open]')?.focus({preventScroll:true});clearTimeout(this.revealTimer);this.revealTimer=setTimeout(()=>{if(this.revealFlash===id)this.revealFlash=null;$('world').querySelector(`[data-placement="${CSS.escape(id)}"]`)?.classList.remove('navigator-revealed');},5000);}
+  }
+  // Everything one run changed: framed together, ringed for a moment, nothing selected.
+  // The first id is the newest and takes the focus.
+  async revealRun(ids) {
+    const placements=ids.map(id=>this.revealable(id)).filter(Boolean);
+    if(!placements.length)return;
+    if(placements.length===1)return this.revealPlacement(placements[0].id);
+    const filtered=this.filters.favorites||this.filters.archive;
+    if(filtered)this.clearFilters();
+    this.revealedPlacement=null;
+    this.hooks.closeReader();if(filtered)this.rebuild();
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+    if(this.mode==='canvas')this.hooks.frame(placements);
+    this.ringRevealed(placements.map(p=>p.id));
+  }
+  ringRevealed(ids) {
+    const card=id=>$('world').querySelector(`[data-placement="${CSS.escape(id)}"]`);
+    clearTimeout(this.revealTimer);
+    $('world').querySelectorAll('.navigator-revealed').forEach(el=>el.classList.remove('navigator-revealed'));
+    this.revealFlash=new Set(ids);
+    for(const id of ids)card(id)?.classList.add('navigator-revealed');
+    if(this.mode!=='canvas')card(ids[0])?.scrollIntoView({block:'center'});
+    card(ids[0])?.querySelector('[data-open]:not(:disabled)')?.focus({preventScroll:true});
+    this.revealTimer=setTimeout(()=>{this.revealFlash=null;$('world').querySelectorAll('.navigator-revealed').forEach(el=>el.classList.remove('navigator-revealed'));},3200);
+  }
+  // The panel's "This board" search dims what does not match. Nothing is hidden or moved.
+  // matches: ids of Tinkas, boards and drawn elements, or null to clear.
+  dimOthers(matches) {
+    this.dim=matches?new Set(matches):null;
+    const world=$('world');world.classList.toggle('is-dimming',!!this.dim);
+    for(const card of world.querySelectorAll('.workspace-card[data-placement]'))card.classList.toggle('is-match',this.isMatch(this.snapshot.placements.find(p=>p.id===card.dataset.placement)?.itemId));
+    for(const el of world.querySelectorAll('[data-decoration]'))el.classList.toggle('is-match',!!this.dim?.has(el.dataset.decoration));
+  }
+  isMatch(itemId) { return !!this.dim&&(this.dim.has(itemId)||this.dim.has(this.snapshot.items[itemId]?.childBoardId)); }
+  // Text drawn on the board that a search matched.
+  async revealDrawing(id) {
+    this.hooks.closeReader();this.clearFilters();this.rebuild();
+    // Drawings only show on Canvas; going there for one does not change the remembered layout.
+    if(this.mode!=='canvas'){const key=`tinka/${this.config.workspaceId}/${this.snapshot.id}/layout`;this.setMode('canvas');try{localStorage.setItem(key,'grid');}catch{}}
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+    if(!this.revealRef({kind:'decoration',id}))return;
+    $('world').querySelector(`[data-decoration="${CSS.escape(id)}"]`)?.focus({preventScroll:true});
+  }
+  // Outline the card a panel row is about while the pointer rests on that row.
+  pointOut(id) {
+    $('world').querySelectorAll('.is-pointed').forEach(el=>el.classList.remove('is-pointed'));
+    if(id)$('world').querySelector(`[data-placement="${CSS.escape(id)}"]`)?.classList.add('is-pointed');
   }
   recenterRevealed() {
     const placement=this.snapshot.placements.find(p=>p.id===this.revealedPlacement&&!p.removedAt&&!p.archivedAt);
@@ -715,6 +753,94 @@ export class WorkspaceBoard {
     // leaves the old numbered pins off.
     this.commentPins?.sync(effective);
     this.feedback?.sync(effective);
+  }
+  // ---- Age on cards: the tags are in the markup; their words and room depend on zoom ----
+  changedOf(item) {
+    const changes = this.snapshot.changes || {};
+    return item?.childBoardId && changes.boards?.[item.childBoardId] || changes.items?.[item?.id] || null;
+  }
+  createdOf(item) { return (item?.childBoardId && !item.content && this.snapshot.childBoardCreatedAt?.[item.childBoardId]) || item?.createdAt; }
+  // The board itself, for a line that speaks for all of it, drawings included.
+  wholeBoard() { const board = this.snapshot; return { changed:board.changes?.boards?.[board.id], createdAt:board.createdAt, drawn:!!board.decorations?.length }; }
+  planAges(concepts) {
+    this.ageEntries = concepts.map(c => ({ id:c.placement.id, item:c.graphItem, changed:this.changedOf(c.graphItem) }));
+    this.agePlan = planAges(this.ageEntries, undefined, this.wholeBoard());
+    this.ageZoom = null;
+  }
+  // Runs on every view change; panning costs nothing because only the zoom matters.
+  syncAges({ refresh = false } = {}) {
+    if (!this.agePlan || this.hooks.viewOnly) return;
+    const grid = this.mode === "grid", zoom = grid ? 1 : this.hooks.zoom();
+    if (refresh) this.agePlan = planAges(this.ageEntries, undefined, this.wholeBoard());
+    else if (this.ageZoom === zoom) return;
+    this.ageZoom = zoom;
+    $("viewport").style.setProperty("--age-scale", String(Math.max(1, 1 / zoom)));
+    const { tags, uniform, summary } = this.agePlan, byId = new Map(this.ageEntries.map(entry => [entry.id, entry]));
+    const layOut = fold => {
+      const placements = this.renderedPlacements().map(p => (!grid && this.whiteboard?.renderedPlacement(p)) || p);
+      // Grid gives every card its own column and row gap, so only its width matters there.
+      const cards = placements.map((p, index) => grid
+        ? { id:p.id, x:index * 1e5, y:0, width:["panel", "icon"].includes(p.presentation?.mode) ? p.width : 290, height:200 }
+        : { id:p.id, x:p.x, y:p.y, width:p.width, height:p.height });
+      return layoutAges(cards, tags, { zoom, fold, obstacles:grid ? [] : drawnObstacles(this.snapshot, this.whiteboard?.effectiveOverrides()) });
+    };
+    // One line speaks for every card, or the cards show their own dates. With neither, the line gives the board's.
+    let layout = null;
+    if (!uniform || !this.sayAge(summary)) {
+      layout = layOut(!uniform);
+      if (layout.sameDay && !this.sayAge(sameDayWords(this.ageEntries.filter(entry => entry.changed), this.wholeBoard()))) layout = layOut(false);
+      if (!layout.sameDay) this.sayAge(layout.dated ? "" : lastChanged(this.wholeBoard().changed));
+    }
+    applyAges($("world"), layout?.tags || new Map(), tags, id => { const entry = byId.get(id); return entry ? ageTip(entry.changed, this.createdOf(entry.item)) : ""; });
+  }
+  // Put a line in the status line and the Inspector. False when there is none, or the status line has no room for it.
+  sayAge(line) {
+    const tip = line ? ageTip(this.wholeBoard().changed) : "";
+    for (const el of document.querySelectorAll("[data-age-summary]")) {
+      if (el.textContent !== line) el.textContent = line;
+      el.hidden = !line;
+      if (tip) el.dataset.ageTip = tip; else delete el.dataset.ageTip;
+    }
+    const el = $("age-status"), bar = el?.parentElement;
+    if (!line || !el) return !!line;
+    // Measured only when the words or the window changed, never on each step of a zoom.
+    const key = `${innerWidth} ${bar.textContent}`;
+    if (this.ageRoom?.key !== key) this.ageRoom = { key, seen:el.getClientRects().length > 0 && bar.scrollWidth <= bar.clientWidth + 1 };
+    if (!this.ageRoom.seen) el.hidden = true;
+    return this.ageRoom.seen;
+  }
+  // A saved file changes dates without changing the board. Read them once and put them on the cards in
+  // place: a redraw would close whatever menu is open.
+  refreshChanges() {
+    clearTimeout(this.changesTimer);
+    this.changesTimer = setTimeout(async () => {
+      const read = this.changesRead = (this.changesRead || 0) + 1;
+      let fresh;
+      try { fresh = await this.client.get(`/api/boards/${encodeURIComponent(this.snapshot.id)}`); } catch { return; }
+      // A board newer than the one shown arrives on its own, with its own dates.
+      if (read !== this.changesRead || fresh.id !== this.snapshot.id || fresh.revision !== this.snapshot.revision || JSON.stringify(fresh.changes) === JSON.stringify(this.snapshot.changes)) return;
+      const sorted = this.mode === "grid" && this.gridSort === "changed", order = () => this.gridOrder(this.hooks.concepts()).map(c => c.key).join("\n"), before = sorted && order();
+      this.snapshot.changes = fresh.changes;
+      this.ageEntries = (this.ageEntries || []).map(entry => ({ ...entry, changed:this.changedOf(entry.item) }));
+      this.syncAges({ refresh:true });
+      this.nameAges();
+      if (sorted && order() !== before) { this.gridStale = true; this.settleGrid(); }
+    }, 600);
+  }
+  // The dated names of each card's buttons, as build() writes them.
+  nameAges() {
+    for (const { id, changed } of this.ageEntries) {
+      const dated = ageName(changed, !!this.agePlan.tags.get(id)?.newest);
+      for (const el of $("world").querySelectorAll(`.workspace-card[data-placement="${CSS.escape(id)}"] [data-age-base]`)) el.setAttribute("aria-label", el.dataset.ageBase + dated);
+    }
+  }
+  // Last changed follows new dates, but nothing moves under an open menu, editor or drag; it waits for that to end.
+  settleGrid() {
+    clearTimeout(this.gridTimer);
+    if (!this.gridStale) return;
+    const open = this.liveBlocked() || document.querySelector("dialog[open]") || [...document.querySelectorAll(".tk-menu")].some(menu => menu.getClientRects().length);
+    if (open) this.gridTimer = setTimeout(() => this.settleGrid(), 300);
+    else this.rebuild();
   }
   updateWorldBounds(concepts = this.hooks.concepts()) {
     const world = $("world");
@@ -992,7 +1118,7 @@ export class WorkspaceBoard {
       <dt>${isMacPlatform() ? "Option" : "Alt"}-drag</dt><dd>Place another copy on this canvas. Cards share their item; drawn elements have their own content.</dd>
       <dt>${MOD}← · ${MOD}→</dt><dd>Select the previous · next Tinka, in the same order as an opened Tinka steps, and bring it into view</dd>
       <dt>Enter</dt><dd>Open one selected Tinka</dd>
-      <dt>⌘/Ctrl-K or /</dt><dd>Find across this project (Navigator)</dd>
+      <dt>⌘/Ctrl-K or /</dt><dd>What changed last, and search across this project</dd>
       <dt>⌘/Ctrl-I</dt><dd>Inspector for the selected Tinka or this board</dd>
       <dt>Shift-click · ⌘/Ctrl-click</dt><dd>Add a Tinka to the selection</dd>
       <dt>F</dt><dd>Fit the selection, then the whole board (⌥-click Fit always fits the board)</dd>
@@ -1218,9 +1344,7 @@ export class WorkspaceBoard {
         if(response.history) this.history.record(response.history,{type:"move",data:operation},intent.operationId);
         this.cutIntent.consume(intent);
         this.moveCommitting=false;
-        this.filters={search:"",favorites:false,recent:false,archive:false};
-        $("workspace-search").value="";
-        for(const id of ["workspace-favorites","workspace-recent","workspace-archive"])$(id).setAttribute("aria-pressed","false");
+        this.clearFilters();
         this.selection=new Set(response.result.placementIds || []);
         await this.refresh({saveReview:false});
         this.hooks.revealPlacements?.(this.snapshot.placements.filter(p=>this.selection.has(p.id)));
@@ -1296,9 +1420,7 @@ export class WorkspaceBoard {
       const result = await this.client.importFiles(files,{workspaceId:this.snapshot.workspaceId,targetBoardId:this.snapshot.id,targetPosition,placements},this.pasteController.signal,source);
       written = true;
       this.moveCommitting = false;
-      this.filters = {search:"",favorites:false,recent:false,archive:false};
-      $("workspace-search").value = "";
-      for (const id of ["workspace-favorites","workspace-recent","workspace-archive"]) $(id).setAttribute("aria-pressed","false");
+      this.clearFilters();
       this.selection = new Set(result.placementIds || []);
       await this.refresh({saveReview:false});
       this.hooks.revealPlacements?.(this.snapshot.placements.filter(p=>this.selection.has(p.id)));
@@ -1401,9 +1523,7 @@ export class WorkspaceBoard {
       if (source.kind === "duplicate") this.cutIntent.clear(cut);
       this.moveCommitting = false;
       this.lastPastePosition = targetPosition;
-      this.filters = {search:"",favorites:false,recent:false,archive:false};
-      $("workspace-search").value = "";
-      for (const id of ["workspace-favorites","workspace-recent","workspace-archive"]) $(id).setAttribute("aria-pressed","false");
+      this.clearFilters();
       const drawingIds = result.decorationIds || [];
       if (drawingIds.length && this.mode !== "canvas") this.setMode("canvas",false);
       this.whiteboard?.clearSelection({finishEdit:false,focus:false});
@@ -1499,6 +1619,20 @@ export class WorkspaceBoard {
     this.commentPins?.renderBar();
     if (rebuild) this.rebuild();
   }
+  // Grid's order is this browser's view of the board, remembered like its layout. It never
+  // touches the saved arrangement or comparison order. Board order puts newer boards first
+  // in their own slots.
+  gridOrder(entries) {
+    if (this.gridSort === "name") return [...entries].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric:true, sensitivity:"base" }));
+    if (this.gridSort === "changed") return newestBoardsFirst(entries, c => this.changedOf(c.graphItem)?.at);
+    return newestBoardsFirst(entries, c => this.snapshot.childBoardCreatedAt?.[c.graphItem.childBoardId], c => !!c.graphItem.childBoardId);
+  }
+  setGridSort(sort) {
+    if (!["changed", "name", "board"].includes(sort) || sort === this.gridSort) return;
+    this.gridSort = sort;
+    try { localStorage.setItem(this.gridSortKey, sort); } catch {}
+    this.rebuild();
+  }
   build(concepts, versionCard = null) {
     if (!versionCard) this.whiteboard?.reconcileSelection();
     const world = $("world");
@@ -1520,6 +1654,7 @@ export class WorkspaceBoard {
         );
       this.origin = origin;
     } else if (!versionCard) this.whiteboard?.clearAutoFit();
+    if (!versionCard) { this.planAges(concepts); this.gridStale = false; }
     // Keep the URL stamped by live content updates when its source is unchanged.
     // Cards and drawn elements paint in the board's one shared stacking order.
     const stackRank = this.mode === "canvas" ? stackRanks(this.snapshot, {fresh:true}) : null;
@@ -1565,10 +1700,12 @@ export class WorkspaceBoard {
       const boardTile = !!item.childBoardId, placeOnly = boardTile && !item.content;
       const childBoard = boardTile ? this.snapshot.childBoards?.[item.childBoardId] : null;
       const childCount = childBoard ? childBoard.placements.filter(entry => !entry.removedAt && !entry.deletedAt && !entry.archivedAt).length : this.snapshot.boardCovers?.[item.childBoardId]?.count;
-      const placeMeta = boardTile ? `<span class="workspace-place-meta">Board${Number.isFinite(childCount) ? ` · ${childCount} ${childCount === 1 ? "item" : "items"}` : ""}${childBoard?.updatedAt ? ` · ${timeHTML(childBoard.updatedAt, { prefix: "edited ", verb: "Edited" })}` : ""}</span>` : "";
+      const placeMeta = boardTile ? `<span class="workspace-place-meta">Board${Number.isFinite(childCount) ? ` · ${holds(childCount, childBoard?.decorations?.length)}` : ""}</span>` : "";
+      const dated = ageName(this.changedOf(item), !!this.agePlan?.tags.get(p.id)?.newest);
+      const named = base => `data-age-base="${esc(base)}" aria-label="${esc(base + dated)}"`;
       const badges = `<span class="workspace-badges" aria-hidden="true">${review.star ? '<span class="workspace-badge workspace-badge-star" title="Favorite"><svg viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.3.9-4.6 4.4 1.1 6.3-5.6-3-5.6 3 1.1-6.3L3 9.6l6.2-.9Z"/></svg></span>' : ""}${review.note ? '<span class="workspace-badge workspace-badge-note" title="Has notes"><svg viewBox="0 0 24 24"><path d="M6 3.5h9l3.5 3.5v13.5H6z"/><path d="M9 11h6M9 15h4"/></svg></span>' : ""}${voteState.mine ? `<span class="workspace-badge workspace-badge-vote" title="Your vote">${esc(choice)}</span>` : ""}</span>`;
       const tileNumber = String(c.shownNumber ?? "").trim().slice(0, 8);
-      const titleButton = `${tileNumber ? `<span class="workspace-concept-number workspace-caption-number">${esc(tileNumber)}</span>` : ""}<button type="button" class="workspace-panel-title" ${unavailable ? "disabled" : ""} data-open="${esc(c.key)}" title="${esc(item.title)}">${esc(item.title)}</button>`;
+      const titleButton = `${tileNumber ? `<span class="workspace-concept-number workspace-caption-number">${esc(tileNumber)}</span>` : ""}<button type="button" class="workspace-panel-title" ${unavailable ? "disabled" : ""} data-open="${esc(c.key)}" title="${esc(item.title)}" ${named(item.title)}>${esc(item.title)}</button>`;
       const select = `<button type="button" class="workspace-select-dot" data-placement-select="${esc(p.id)}" aria-pressed="${selected}" aria-label="${selected ? "Deselect" : "Select"} ${esc(item.title)}" title="${selected ? "Deselect" : "Select"} (or Shift-click the item)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5.5 10.2 3 3 6-6.4"/></svg></button>`;
       const ticker = version && !unavailable && !this.hooks.viewOnly ? this.fileVersionTicker(item, version) : "";
       const footer = `<footer class="workspace-item-footer workspace-panel-caption">${p.presentation?.featuredFrom ? `<div class="workspace-feature-caption">${panel ? titleButton : ''}${sourceLine}</div>` : panel ? titleButton : placeMeta || '<span class="workspace-item-spacer" aria-hidden="true"></span>'}${ticker}${badges}${this.mode === "canvas" ? `<button type="button" class="workspace-resize" data-resize="${esc(p.id)}" aria-label="Resize ${esc(item.title)}" title="Drag to resize, or focus and use arrow keys" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown">◢</button>` : ""}</footer>`;
@@ -1587,12 +1724,13 @@ export class WorkspaceBoard {
       const dimensions = this.mode === "canvas"
         ? `left:${pos.x + this.origin.x}px;top:${pos.y + this.origin.y}px;width:${p.width}px;height:${p.height}px;z-index:${stackRank?.get(stackRef("placement", p.id)) || 1};`
         : panel || icon ? `width:${p.width}px;height:${p.height}px;` : "";
-      return `<article tabindex="-1" class="workspace-card ${panel ? "workspace-panel" : icon ? "workspace-icon" : "workspace-compact"} ${selected ? "selected" : ""} ${selected && this.selection.size === 1 ? "solo" : ""} ${boardTile ? "workspace-board-tile" : ""} ${placeOnly ? "workspace-place-only" : ""} ${this.revealFlash === p.id ? "navigator-revealed" : ""} ${this.pulsePlacement === p.id ? "return-pulse" : ""}" data-key="${esc(c.key)}" data-placement="${esc(p.id)}" data-build-state="${esc(item.build?.state || "ready")}"${paper ? " data-custom-paper" : ""} style="${dimensions}${paper}--panel-viewport-width:${viewport.width}px;--panel-viewport-height:${viewport.height}px;">${select}${more}<div class="workspace-card-body">${icon ? `<button type="button" class="workspace-icon-entry" ${unavailable ? "disabled" : ""} data-open="${esc(c.key)}" aria-label="Open ${esc(item.title)}"><span aria-hidden="true">${item.childBoardId ? "▱" : item.content?.kind === "image" ? "▧" : item.content?.kind === "html" ? "▤" : "◇"}</span><strong>${esc(item.title)}</strong></button>` : `<div class="workspace-card-preview ${panel ? "workspace-panel-preview" : ""} ${live ? "workspace-live-preview" : ""} ${excerpt ? "workspace-document-excerpt-preview" : ""}" ${live && !documentContent || panel ? `data-preview-width="${viewport.width}" data-preview-height="${viewport.height}"` : ""}>${visual}<button type="button" class="workspace-preview-launch" ${unavailable ? "disabled" : ""} data-open="${esc(c.key)}" aria-label="${placeOnly ? "Open board" : "Open"} ${esc(item.title)}"><span>${placeOnly ? 'Open board <kbd aria-hidden="true">↵</kbd>' : `Open ${esc(item.title)} ↗`}</span></button></div>${!panel ? `<div class="workspace-card-copy"><div class="workspace-compact-meta">${tileNumber ? `<span class="workspace-concept-number">${esc(tileNumber)}</span>` : ""}${unavailable ? `<span class="workspace-build-label">${item.build.state === "building" ? "In progress" : "Reserved"}</span>` : ""}</div><h3><button type="button" ${unavailable ? "disabled" : ""} data-open="${esc(c.key)}">${esc(item.title)}</button></h3>${item.description ? `<p>${esc(item.description)}</p>` : ""}${item.question ? `<p class="workspace-question">${esc(item.question)}</p>` : ""}${item.childBoardId && item.content ? `<button type="button" class="workspace-child" data-child-board="${esc(item.childBoardId)}">Open board ↗</button>` : ""}</div>` : ""}`}</div>${footer}${toolbar}${this.mode === "canvas" && !this.hooks.viewOnly ? tileResizeEdges : ""}</article>`;
+      return `<article tabindex="-1" class="workspace-card ${panel ? "workspace-panel" : icon ? "workspace-icon" : "workspace-compact"} ${selected ? "selected" : ""} ${selected && this.selection.size === 1 ? "solo" : ""} ${boardTile ? "workspace-board-tile" : ""} ${placeOnly ? "workspace-place-only" : ""} ${this.revealFlash?.has(p.id) ? "navigator-revealed" : ""} ${this.isMatch(item.id) ? "is-match" : ""} ${this.pulsePlacement === p.id ? "return-pulse" : ""}" data-key="${esc(c.key)}" data-placement="${esc(p.id)}" data-build-state="${esc(item.build?.state || "ready")}"${paper ? " data-custom-paper" : ""} style="${dimensions}${paper}--panel-viewport-width:${viewport.width}px;--panel-viewport-height:${viewport.height}px;">${select}${more}<div class="workspace-card-body">${icon ? `<button type="button" class="workspace-icon-entry" ${unavailable ? "disabled" : ""} data-open="${esc(c.key)}" ${named("Open " + item.title)}><span aria-hidden="true">${item.childBoardId ? "▱" : item.content?.kind === "image" ? "▧" : item.content?.kind === "html" ? "▤" : "◇"}</span><strong>${esc(item.title)}</strong></button>` : `<div class="workspace-card-preview ${panel ? "workspace-panel-preview" : ""} ${live ? "workspace-live-preview" : ""} ${excerpt ? "workspace-document-excerpt-preview" : ""}" ${live && !documentContent || panel ? `data-preview-width="${viewport.width}" data-preview-height="${viewport.height}"` : ""}>${visual}<button type="button" class="workspace-preview-launch" ${unavailable ? "disabled" : ""} data-open="${esc(c.key)}" ${named((placeOnly ? "Open board " : "Open ") + item.title)}><span>${placeOnly ? 'Open board <kbd aria-hidden="true">↵</kbd>' : `Open ${esc(item.title)} ↗`}</span></button></div>${!panel ? `<div class="workspace-card-copy"><div class="workspace-compact-meta">${tileNumber ? `<span class="workspace-concept-number">${esc(tileNumber)}</span>` : ""}${unavailable ? `<span class="workspace-build-label">${item.build.state === "building" ? "In progress" : "Reserved"}</span>` : ""}</div><h3 aria-label="${esc(item.title)}"><button type="button" ${unavailable ? "disabled" : ""} data-open="${esc(c.key)}" ${named(item.title)}>${esc(item.title)}</button></h3>${item.description ? `<p>${esc(item.description)}</p>` : ""}${item.question ? `<p class="workspace-question">${esc(item.question)}</p>` : ""}${item.childBoardId && item.content ? `<button type="button" class="workspace-child" data-child-board="${esc(item.childBoardId)}">Open board ↗</button>` : ""}</div>` : ""}`}</div>${footer}${toolbar}${this.mode === "canvas" && !this.hooks.viewOnly ? tileResizeEdges : ""}${this.hooks.viewOnly ? "" : ageTagHTML}</article>`;
     };
     if (versionCard) {
       const template = document.createElement("template");
       template.innerHTML = renderCard(concepts[0]);
       this.reconcileChildren(versionCard, template.content.firstElementChild);
+      this.ageZoom = null; this.syncAges();
       return;
     }
     const cards = concepts.map(renderCard).join("");
@@ -1606,7 +1744,8 @@ export class WorkspaceBoard {
         const r = this.snapshot.rounds.find((r) => r.id === id) || {
           title: "On this board",
         };
-        return `<section class="workspace-grid-round" data-round="${esc(id)}"><header><p class="workspace-eyebrow">${r.number ? "ROUND " + esc(r.number) : "ITEMS"}${r.date ? " · " + esc(r.date) : ""}</p><h2>${esc(r.title || "Exploration")}</h2>${r.description ? `<p>${esc(r.description)}</p>` : ""}</header><div class="workspace-cards">${newestBoardsFirst(entries, c => this.snapshot.childBoardCreatedAt?.[c.graphItem.childBoardId], c => !!c.graphItem.childBoardId).map(renderCard).join("")}</div></section>`;
+        const sorter = id === groups.keys().next().value ? `<div class="tk-seg workspace-grid-sort" role="group" aria-label="Sort this Grid">${[["changed", "Last changed"], ["name", "Name"], ["board", "Board order"]].map(([key, label]) => `<button type="button" data-grid-sort="${key}" aria-pressed="${this.gridSort === key}">${label}</button>`).join("")}</div>` : "";
+        return `<section class="workspace-grid-round" data-round="${esc(id)}"><header><p class="workspace-eyebrow">${r.number ? "ROUND " + esc(r.number) : "ITEMS"}${r.date ? " · " + esc(r.date) : ""}</p><h2>${esc(r.title || "Exploration")}</h2>${r.description ? `<p>${esc(r.description)}</p>` : ""}${sorter}</header><div class="workspace-cards">${this.gridOrder(entries).map(renderCard).join("")}</div></section>`;
       })
       .join("");
     // On Canvas, stickies, shapes, text, regions and arrows also make a board non-empty.
@@ -1635,6 +1774,7 @@ export class WorkspaceBoard {
     this.sizePreviews();
     this.coverObserver = observeCovers(world,this.coverObserver);
     this.hooks.layout();
+    this.syncAges();
     this.positionContext();
     this.syncGeometry();
   }
@@ -1725,7 +1865,6 @@ export class WorkspaceBoard {
     this.positionEditTools();
     if (focusSelector && !el.hidden) el.querySelector(focusSelector)?.focus({preventScroll:true});
   }
-  // The board's items and regions, for Navigator's "On this board" outline.
   // A brief green pulse that survives keyed reconciliation while it plays.
   pulse(id) {
     clearTimeout(this.pulseTimer);
@@ -1733,17 +1872,6 @@ export class WorkspaceBoard {
     const card = $("world").querySelector(`[data-placement="${CSS.escape(id)}"]`);
     if (card) { card.classList.remove("return-pulse"); void card.offsetWidth; card.classList.add("return-pulse"); }
     this.pulseTimer = setTimeout(() => { this.pulsePlacement = null; $("world").querySelector(`[data-placement="${CSS.escape(id)}"]`)?.classList.remove("return-pulse"); }, 1800);
-  }
-  outline() {
-    if (!this.snapshot?.placements) return [];
-    const regions = (this.snapshot.decorations || []).filter(d => d.type === "region" && String(d.text || "").trim()).map(d => ({ label: String(d.text).trim().split("\n")[0].slice(0, 80), x: d.x, y: d.y, width: d.width, height: d.height }));
-    const kinds = {html:"Prototype",image:"Image",markdown:"Document",pdf:"PDF",video:"Video",note:"Note",text:"Text",url:"Link"};
-    return this.renderedPlacements().map(p => {
-      const item = this.snapshot.items[p.itemId] || {};
-      const cx = p.x + p.width / 2, cy = p.y + p.height / 2;
-      const region = regions.find(r => cx >= r.x && cx <= r.x + r.width && cy >= r.y && cy <= r.y + r.height)?.label;
-      return { placementId: p.id, title: item.title || "Untitled", kind: item.childBoardId && !item.content ? "Board" : kinds[item.content?.kind] || "Idea", region, y: p.y, x: p.x };
-    }).sort((a, b) => a.y - b.y || a.x - b.x).map(({x, y, ...entry}) => entry);
   }
   syncSelection() {
     this.checkMixedGroup();
@@ -1764,7 +1892,7 @@ export class WorkspaceBoard {
     this.updateHistoryControls();
     this.emitSelection();
   }
-  // Navigator lights the matching outline rows from this event.
+  // The left panel lights the matching rows from this event.
   emitSelection() {
     const placementIds = [...this.selection].filter(id => this.snapshot.placements.some(p => p.id === id));
     const signature = JSON.stringify(placementIds);

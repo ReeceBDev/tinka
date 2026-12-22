@@ -138,7 +138,7 @@ async function fetchBoard() {
   if (!response.ok) throw new Error(`Board metadata unavailable (${response.status})`);
   const data = await response.json();
   if (data.schemaVersion === 2) {
-    if (!graph) graph = new WorkspaceBoard(appConfig, data, { concepts:()=>all, active:()=>active, zoom:()=>zoom, shiftOrigin:(dx,dy)=>{if(dx||dy){view.x-=dx*zoom;view.y-=dy*zoom;resting=false;shiftSavedViews(dx,dy);}}, shiftViewport:(dx,dy)=>{if(dx||dy)moveView(view.x+dx,view.y+dy);}, holdView:()=>{resting=false;}, revealPlacements:revealPlacements, revealTarget:placement=>{const fit=Math.min((viewport.clientWidth-80)/placement.width,(viewport.clientHeight-80)/placement.height,1);changeZoom(fit);const rect=world.getBoundingClientRect(),region=viewport.getBoundingClientRect();moveView(view.x+region.left+viewport.clientWidth/2-(rect.left+(placement.x+graph.origin.x+placement.width/2)*zoom),view.y+region.top+viewport.clientHeight/2-(rect.top+(placement.y+graph.origin.y+placement.height/2)*zoom));}, preview:(c,version)=>previewHref(c,version,'paper',100,versionStamp(version,liveSnapshot?.items?.[c.graphItem.id])), layout:()=>{ if(resting)rest();else applyView(); contentChanged(); }, mode:mode=>{ if(mode==='canvas'){zoom=1;settleCushion();}else{viewport.scrollLeft=0;viewport.scrollTop=0;} requestAnimationFrame(syncMapAvailability); }, fit:(kind,area)=>runFit(kind==='smart'?smartFitTarget():kind,area), toggleMap:()=>setMapOpen(!boardMap.visible,{remember:true}), reloadReader:()=>loadRevision(), saveStatus:setSaveStatus, openOwner:()=>{const c=graph.ownerConcept();if(c)openReader(c.key);}, closeReader:()=>closeReader(), flushNotes:flushNoteEdits, liveReady:()=>{void drainLiveUpdates().catch(()=>{});}, data:acceptGraphData, editNote:(key,anchor)=>openTileNote(key,anchor), readerChanged:()=>{if(active&&dialog.open)renderReaderChrome();}, viewOnly:overview });
+    if (!graph) graph = new WorkspaceBoard(appConfig, data, { concepts:()=>all, active:()=>active, zoom:()=>zoom, shiftOrigin:(dx,dy)=>{if(dx||dy){view.x-=dx*zoom;view.y-=dy*zoom;resting=false;shiftSavedViews(dx,dy);}}, shiftViewport:(dx,dy)=>{if(dx||dy)moveView(view.x+dx,view.y+dy);}, holdView:()=>{resting=false;}, revealPlacements:revealPlacements, frame:placements=>{const to=fitSelectionView(placements,fitArea(),1);if(to){zoom=to.zoom;moveView(to.x,to.y);}}, revealTarget:placement=>{const fit=Math.min((viewport.clientWidth-80)/placement.width,(viewport.clientHeight-80)/placement.height,1);changeZoom(fit);const rect=world.getBoundingClientRect(),region=viewport.getBoundingClientRect();moveView(view.x+region.left+viewport.clientWidth/2-(rect.left+(placement.x+graph.origin.x+placement.width/2)*zoom),view.y+region.top+viewport.clientHeight/2-(rect.top+(placement.y+graph.origin.y+placement.height/2)*zoom));}, preview:(c,version)=>previewHref(c,version,'paper',100,versionStamp(version,liveSnapshot?.items?.[c.graphItem.id])), layout:()=>{ if(resting)rest();else applyView(); contentChanged(); }, mode:mode=>{ if(mode==='canvas'){zoom=1;settleCushion();}else{viewport.scrollLeft=0;viewport.scrollTop=0;} requestAnimationFrame(syncMapAvailability); }, fit:(kind,area)=>runFit(kind==='smart'?smartFitTarget():kind,area), toggleMap:()=>setMapOpen(!boardMap.visible,{remember:true}), reloadReader:()=>loadRevision(), saveStatus:setSaveStatus, openOwner:()=>{const c=graph.ownerConcept();if(c)openReader(c.key);}, closeReader:()=>closeReader(), flushNotes:flushNoteEdits, liveReady:()=>{void drainLiveUpdates().catch(()=>{});}, data:acceptGraphData, editNote:(key,anchor)=>openTileNote(key,anchor), readerChanged:()=>{if(active&&dialog.open)renderReaderChrome();}, viewOnly:overview });
     if (overview) graph.mode = 'canvas';
     return graph.adapt(data);
   }
@@ -153,7 +153,7 @@ async function loadAppTitle() {
   if (!config.workspaceId || !config.projectLabel) throw new Error('Workspace identity unavailable.');
   appConfig = config;
   setPageVersion(config.version);
-  projectNavigator ||= new ProjectNavigator(config,{boardId,beforeNavigate:async()=>{if(graph){if(await graph.saveReview([], {})===false)throw Error('Save or retry your feedback before leaving.');}else await flushNoteEdits();saveNavigatorView();},reveal:id=>graph?.revealPlacement(id),outline:()=>graph?.outline?.()||[],selection:()=>[...(graph?.selection||[])]}).mount(document.querySelector('#canvas-header .brand'));
+  projectNavigator ||= new ProjectNavigator(config,{boardId,beforeNavigate:async()=>{if(graph){if(await graph.saveReview([], {})===false)throw Error('Save or retry your feedback before leaving.');}else await flushNoteEdits();saveNavigatorView();},board:{reveal:id=>graph?.revealPlacement(id),revealRun:ids=>graph?.revealRun(ids),revealDrawing:id=>graph?.revealDrawing(id),fit:()=>{if(dialog.open)closeReader();if(graph?.mode==='canvas')fitBoard();},dim:ids=>graph?.dimOthers(ids),point:id=>graph?.pointOut(id),busy:()=>!!(pointers.size||graph?.pointerGesture||graph?.decorationGesture),selection:()=>[...(graph?.selection||[])]}}).mount(document.querySelector('#canvas-header .brand'));
   workspaceId = config.workspaceId;
   appTitle = `Tinka / ${config.projectLabel}`;
   const prefix = `tinka/${config.workspaceId}/${boardId}`;
@@ -184,7 +184,7 @@ function updateMetadata() {
 }
 
 function buildCanvas() {
-  if (graph) { graph.build(all); wireReaderReview(); updateMetadata(); renderNav(); applyNotes(); projectNavigator?.refresh?.(); if (!landed) { landed = true; requestAnimationFrame(landFromChild); } return; }
+  if (graph) { graph.build(all); wireReaderReview(); updateMetadata(); renderNav(); applyNotes(); if (!landed) { landed = true; requestAnimationFrame(landFromChild); } return; }
   const retainedLegacy=new Map([...world.querySelectorAll(".concept-card")].map(card=>[card.dataset.key,card.querySelector("iframe")]));
   const cards = round => all.filter(concept => concept.round === round.id).map(concept => {
     const previewSource=previewHref(concept,null,concept.tone==='night'?'night':'paper');
@@ -1220,7 +1220,7 @@ function readerShortcuts() {
     <dt>Shift-0 · + · −</dt><dd>Zoom to 100% · zoom in · zoom out</dd>
     <dt>⌘/Ctrl-scroll · pinch</dt><dd>Zoom the Tinka, also over local content; the page never zooms</dd>
     <dt>Drag the background · Space-drag</dt><dd>Pan</dd>
-    <dt>⌘/Ctrl-K</dt><dd>Find across this project (Navigator)</dd>
+    <dt>⌘/Ctrl-K</dt><dd>What changed last, and search across this project</dd>
     <dt>⌘/Ctrl-I</dt><dd>Inspector for this Tinka</dd>
     <dt>?</dt><dd>Show keyboard shortcuts</dd></dl>`);
 }
@@ -1256,7 +1256,7 @@ document.addEventListener('keydown', event => {
     return;
   }
   if (event.key === ' ' && event.target === readerStage) { event.preventDefault(); if (!event.repeat) readerCanvas.setSpacePan(true); return; }
-  // The Navigator keeps its own arrows and typing.
+  // The left panel keeps its own arrows and typing.
   if (event.target?.closest?.('.project-navigator') && !event.altKey && !event.ctrlKey) return;
   const command = readerCommand(event, { mac: readerKeysMac, editable: readerEditable(event.target), tinkaFocus: readerTinkaFocus(event.target) });
   if (!command) return;
@@ -1288,6 +1288,7 @@ function forwardFrame(frame) {
   if (!win || !doc || doc[FORWARDED]) return;
   doc[FORWARDED] = true;
   win.addEventListener('keydown', event => {
+    if (projectNavigator?.typed(event, { frame: true })) return;
     if (readerBlocked() || event.defaultPrevented || event.key === 'Escape') return;
     const command = readerCommand(event, { mac: readerKeysMac, editable: readerEditable(event.target), fromFrame: true });
     if (!command) return;
@@ -1389,7 +1390,7 @@ function landFromChild() {
 addEventListener('pageshow', event => { if (event.persisted) landFromChild(); });
 
 // Escape closes the innermost thing first (feedback, the path, the % menu, the Inspector,
-// the Navigator, notes while typing in them), otherwise goes up to the board.
+// the left panel, notes while typing in them), otherwise goes up to the board.
 function handleEscape(event) {
   const keyEvent=event||{key:'Escape',defaultPrevented:false,isComposing:false,preventDefault(){},stopImmediatePropagation(){}};
   if(graph?.feedback?.consumeEscape(keyEvent))return true;
@@ -2109,7 +2110,7 @@ function placeSelectionBar() {
 let barObserved = false;
 const footerObserver = new ResizeObserver(() => placeSelectionBar());
 for (const element of document.querySelectorAll('.canvas-footer, .canvas-footer .zoom-pill, .canvas-footer .status-line')) footerObserver.observe(element);
-addEventListener('resize', () => { placeSelectionBar(); boardMap?.resize(); });
+addEventListener('resize', () => { placeSelectionBar(); boardMap?.resize(); if (graph) { graph.ageZoom = null; graph.syncAges(); } });
 $('board-map-toggle').onclick = () => setMapOpen(!boardMap?.visible, { remember: true });
 // Dots, Grid or Plain: a per-board view preference kept in this browser.
 const PATTERNS = ['dots', 'grid', 'plain'];
@@ -2148,6 +2149,7 @@ function syncViewChrome() {
   viewport.style.setProperty('--pattern-x', `${Math.round(ox)}px`);
   viewport.style.setProperty('--pattern-y', `${Math.round(oy)}px`);
   syncFitControls();
+  graph?.syncAges();
   boardMap?.syncFrame();
   graph?.whiteboard?.positionToolbar();
   graph?.positionArrangeMenu();
@@ -2164,7 +2166,6 @@ $('reader-down').onclick = () => goDown();
 $('notes-toggle').onclick = () => setNotesOpen(!notesOpen);
 $('notes-close').onclick = () => setNotesOpen(false);
 $('reader-type').addEventListener('input', () => setType($('reader-type').value));
-$('reader-navigator').onclick = () => { if (!projectNavigator) return; if (projectNavigator.isOpen) projectNavigator.hide(); else projectNavigator.open(); };
 $('reader-search').onclick = () => document.dispatchEvent(new CustomEvent('tinka:navigator-open'));
 $('reader-info-toggle').onclick = () => setReaderInfoOpen(readerInfo.hidden, { focus: true });
 // The pill: − · % menu (zoom, window and version, light, type size, standalone) · + · Back · Fit.
@@ -2429,7 +2430,7 @@ new ResizeObserver(() => { if (overview) { if (board) void settleOverview(); ret
 for(const type of ['pointerdown','wheel','keydown'])viewport.addEventListener(type,()=>{if(graph)graph.revealedPlacement=null;},{capture:true,passive:true});
 // The stage follows window, notes and comment panel changes; a fitted Tinka stays fitted.
 new ResizeObserver(() => { if (dialog.open) readerCanvas.resize(); }).observe(readerStage);
-// The hosted Navigator and the path sit just below the reader's header, however tall it wraps.
+// The hosted left panel and the path sit just below the reader's header, however tall it wraps.
 new ResizeObserver(() => dialog.style.setProperty('--reader-header-h', `${$('reader-header').offsetHeight}px`)).observe($('reader-header'));
 // The browser scrolls the canvas to reveal keyboard focus or a find-in-page match; carry that over as a pan.
 // A press on a card control never moves the board.
@@ -2483,12 +2484,18 @@ async function openBoardView() {
   } catch {}
   syncMapAvailability();
   const revealId=new URLSearchParams(location.search).get('reveal');
-  if(revealId&&graph)await graph.revealPlacement(revealId);
+  const arrival=projectNavigator?.arrival();
+  if(arrival?.drawing&&graph)await graph.revealDrawing(arrival.drawing);
+  else if(arrival?.ids?.length>1&&graph)await graph.revealRun(arrival.ids);
+  else if(revealId&&graph)await graph.revealPlacement(revealId);
   if (!dialog.open && document.activeElement === document.body) viewport.focus({ preventScroll: true });
   $('live-status').classList.add('live-indicator');
   watchBoard(boardId, {
     config:appConfig,
-    onSnapshot: applyBoardSnapshot,
+    onSnapshot: (snapshot, earlier) => { if (earlier) {
+      // A changed board is read again anyway, dates included; only a saved file needs its own read.
+      if (earlier.manifestRevision === snapshot.manifestRevision && earlier.versionStackRevision === snapshot.versionStackRevision) graph?.refreshChanges();
+      projectNavigator?.changed(); } return applyBoardSnapshot(snapshot); },
     onManifestChange: refreshManifest,
     onShellChange: scheduleShellReload,
     onConnection: connected => { const label = $('live-status'); if (!connected && document.body.classList.contains('tinka-updating')) return; label.dataset.connection = connected ? 'live' : 'offline'; if (!connected) label.textContent = 'Reconnecting to this Mac…'; else if (liveSnapshot && (label.textContent.startsWith('Reconnecting') || !label.textContent)) applyBoardSnapshot(liveSnapshot); },

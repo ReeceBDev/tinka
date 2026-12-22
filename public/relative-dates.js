@@ -107,12 +107,13 @@ let live = null;
 export function startLiveDates(root = typeof document !== 'undefined' ? document : null) {
   if (!live) {
     const roots = new Set();
-    const refresh = () => { const now = new Date(); for (const r of roots) renderTimes(r, now); };
+    const listeners = new Set();
+    const refresh = () => { const now = new Date(); for (const r of roots) renderTimes(r, now); for (const listener of listeners) listener(now); };
     const schedule = () => {
       const n = new Date();
       live.timer = setTimeout(() => { refresh(); schedule(); }, MIN - (n.getSeconds() * 1e3 + n.getMilliseconds()) + 50);
     };
-    live = { roots, refresh, timer: null };
+    live = { roots, listeners, refresh, timer: null };
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
     schedule();
   }
@@ -120,7 +121,10 @@ export function startLiveDates(root = typeof document !== 'undefined' ? document
   return { refresh: live.refresh };
 }
 
-/** A styled exact-time tooltip for time[data-rel] on hover or focus. The native
+/** Run listener on the same shared minute, for dates that are not time[data-rel] elements. */
+export function everyMinute(listener) { startLiveDates(null); live.listeners.add(listener); return () => live.listeners.delete(listener); }
+
+/** A styled exact-time tooltip for time[data-rel] and [data-age-tip] on hover or focus. The native
  *  title is parked while it shows so the two never appear together. Idempotent. */
 export function installDateTooltip() {
   if (typeof document === 'undefined' || document.querySelector('.tk-date-tip')) return;
@@ -130,7 +134,7 @@ export function installDateTooltip() {
   let current = null;
   const hide = () => {
     if (!current) return;
-    if (current.dataset.exact) current.setAttribute('title', current.dataset.exact);
+    if (current.dataset.exact && !current.dataset.ageTip) current.setAttribute('title', current.dataset.exact);
     delete current.dataset.tipActive;
     current = null;
     tip.classList.remove('on');
@@ -138,9 +142,9 @@ export function installDateTooltip() {
   const show = t => {
     if (t === current) return;
     hide();
-    const exact = t.dataset.exact || t.getAttribute('title');
+    const exact = t.dataset.ageTip || t.dataset.exact || t.getAttribute('title');
     if (!exact) return;
-    t.dataset.exact = exact; t.dataset.tipActive = '1'; t.removeAttribute('title');
+    if (!t.dataset.ageTip) { t.dataset.exact = exact; t.dataset.tipActive = '1'; t.removeAttribute('title'); }
     current = t;
     tip.textContent = exact;
     const r = t.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
@@ -148,7 +152,7 @@ export function installDateTooltip() {
     tip.style.top = (r.top - h - 8 < 8 ? r.bottom + 8 : r.top - h - 8) + 'px';
     tip.classList.add('on');
   };
-  const target = e => e.target?.closest?.('time[data-rel]') || null;
+  const target = e => e.target?.closest?.('time[data-rel],[data-age-tip]') || null;
   document.addEventListener('pointerover', e => { const t = target(e); if (t) show(t); else if (current && document.activeElement !== current) hide(); });
   document.addEventListener('pointerout', e => { if (current && !e.relatedTarget && document.activeElement !== current) hide(); });
   document.addEventListener('focusin', e => { const t = target(e); if (t) show(t); else hide(); });

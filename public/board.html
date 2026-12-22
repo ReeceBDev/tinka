@@ -16,14 +16,14 @@
       <span id="board-number" class="item-number board-number" hidden></span><h1 id="board-title" class="board-name" aria-current="page">Loading board…</h1>
     </nav>
     <div id="chrome-actions" class="chrome-actions">
-      <button id="chrome-search" class="tk-btn chrome-search" type="button" aria-label="Find boards and items" title="Find boards and items (⌘K)"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.6" cy="8.6" r="5.4"/><path d="m12.6 12.6 4.4 4.4"/></svg><span class="chrome-search-label">Find boards and items</span><kbd class="tk-kbd" aria-hidden="true">⌘K</kbd></button>
+      <button id="chrome-search" class="tk-btn chrome-search" type="button" aria-label="Find a board or Tinka" title="Find a board or Tinka (⌘K)"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.6" cy="8.6" r="5.4"/><path d="m12.6 12.6 4.4 4.4"/></svg><span class="chrome-search-label">Find a board or Tinka</span><kbd class="tk-kbd" aria-hidden="true">⌘K</kbd></button>
       <button id="board-info-toggle" class="info-toggle tk-btn tk-icon" type="button" aria-expanded="false" aria-controls="board-info" aria-label="Inspector" title="Inspector: board view, filters, details and help (⌘I)"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.8" y="3.5" width="14.4" height="13" rx="2.2"/><path d="M12 3.5v13"/></svg></button>
     </div>
     <section id="board-info" class="board-info calm-side calm-side-right" role="dialog" aria-modal="false" aria-labelledby="board-info-heading" hidden>
       <header class="calm-side-head"><span class="tk-eyebrow" id="board-info-title">Board</span><button id="board-info-close" class="tk-btn tk-sm tk-icon" type="button" aria-label="Close inspector"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5.5 5.5 9 9m0-9-9 9"/></svg></button></header>
       <p class="eyebrow" id="board-info-heading">ABOUT THIS BOARD</p>
       <p id="board-description"></p>
-      <p class="info-meta"><span id="experiment-count">Experiments</span><span id="round-count">Explorations</span><span>Notes saved on this Mac</span></p>
+      <p class="info-meta"><span id="experiment-count">Experiments</span><span id="round-count">Explorations</span><span data-age-summary hidden></span><span>Notes saved on this Mac</span></p>
       <details class="board-help"><summary>How to use this board</summary>
         <div id="help-panel"><strong>Make yourself at home.</strong> Drag or scroll to move anywhere on the canvas, past the edges of the board too. Pinch, or hold Control or ⌘ while scrolling, to zoom; the zoom controls and Fit float at the lower right. With items selected, Fit (or F) frames the selection, then the whole board; ⌥-click fits the board. Back returns to where you were before a fit. The map button (M) shows the whole board: click or drag in it to move there. With the canvas focused, the arrow keys and Page Up / Page Down pan, Home and End go to the first and last exploration, and + / − zoom. Open an experiment to try it: it keeps this header pattern and the same zoom controls. Step through the others with ‹ › beside its title, ⌥← / ⌥→ (Ctrl+← / Ctrl+→ on Windows and Linux) or [ and ]; hover or click its title for where you are and what sits beside it. Escape returns here, as does ⌥↑ (Ctrl+↑ on Windows and Linux). Stars and notes are saved on this Mac.</div>
       </details>
@@ -37,7 +37,7 @@
     <div class="board-map-stage" tabindex="0" role="application" aria-roledescription="board map" aria-label="Board map"><canvas aria-hidden="true"></canvas><div class="board-map-frame" aria-hidden="true" hidden></div></div>
   </section>
   <footer class="control-footer canvas-footer">
-    <div class="status-line"><span id="save-status" role="status">Loading notes…</span><span id="live-status" role="status" aria-live="polite"></span><button id="live-refresh" type="button" aria-label="New work available · Refresh" hidden><span class="refresh-detail">New work available · </span>Refresh</button><span id="round-status">Loading board</span></div>
+    <div class="status-line"><span id="save-status" role="status">Loading notes…</span><span id="live-status" role="status" aria-live="polite"></span><span id="age-status" data-age-summary hidden></span><button id="live-refresh" type="button" aria-label="New work available · Refresh" hidden><span class="refresh-detail">New work available · </span>Refresh</button><span id="round-status">Loading board</span></div>
     <section class="view-tools zoom-pill" role="toolbar" aria-label="Board view controls">
       <button id="zoom-minus" class="tk-btn tk-icon" type="button" aria-label="Zoom out" title="Zoom out (−)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10h10"/></svg></button>
       <span class="zoom-menu-wrap">
@@ -66,7 +66,7 @@
   <dialog id="reader-dialog" aria-labelledby="reader-name">
     <header id="reader-header" class="reader-header">
       <nav class="identity" aria-label="Where you are">
-        <button id="reader-navigator" class="project-navigator-toggle tk-btn tk-icon" type="button" aria-label="Navigator" aria-controls="project-navigator" aria-expanded="false" title="Navigator (⌘K)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></svg></button>
+        <button id="reader-navigator" class="project-navigator-toggle tk-btn tk-icon" type="button" aria-label="Recent and find" aria-controls="project-navigator" aria-expanded="false" title="Recent and find (⌘K)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></svg></button>
         <a class="brand" id="reader-home" href="/" aria-label="Tinka home"><svg class="brand-mark" viewBox="0 0 48 48" width="22" height="22" aria-hidden="true" focusable="false"><path class="brand-mark-a" d="M7 8h15v15H7zm19 0h15v15H26zM7 27h15v15H7z"/><path class="brand-mark-b" d="m33.5 25 10 10-10 10-10-10z"/></svg><span id="reader-project">Home</span></a>
         <a id="close-reader" class="workspace-parent reader-up" href="#" aria-keyshortcuts="Escape Alt+ArrowUp" title="Up to the board (Esc)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 5 7 10l5 5"/></svg><span id="reader-up-label" class="reader-up-label">Board</span></a>
         <span class="reader-title-row">
@@ -77,7 +77,7 @@
       </nav>
       <div class="chrome-actions">
         <span class="item-actions"><button id="reader-star" class="item-star tk-btn tk-icon" type="button" aria-pressed="false" aria-label="Favorite" title="Favorite">☆</button><button id="notes-toggle" class="notes-toggle tk-btn" type="button" aria-expanded="false" aria-controls="notes-panel">Notes<span class="note-dot" aria-hidden="true" hidden></span></button></span>
-        <button id="reader-search" class="tk-btn chrome-search" type="button" aria-label="Find boards and items" title="Find boards and items (⌘K)"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.6" cy="8.6" r="5.4"/><path d="m12.6 12.6 4.4 4.4"/></svg><span class="chrome-search-label">Find boards and items</span><kbd class="tk-kbd" aria-hidden="true">⌘K</kbd></button>
+        <button id="reader-search" class="tk-btn chrome-search" type="button" aria-label="Find a board or Tinka" title="Find a board or Tinka (⌘K)"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.6" cy="8.6" r="5.4"/><path d="m12.6 12.6 4.4 4.4"/></svg><span class="chrome-search-label">Find a board or Tinka</span><kbd class="tk-kbd" aria-hidden="true">⌘K</kbd></button>
         <button id="reader-info-toggle" class="info-toggle tk-btn tk-icon" type="button" aria-expanded="false" aria-controls="reader-info" aria-label="Inspector" title="Inspector: this Tinka's details and actions (⌘I)"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.8" y="3.5" width="14.4" height="13" rx="2.2"/><path d="M12 3.5v13"/></svg></button>
       </div>
     </header>

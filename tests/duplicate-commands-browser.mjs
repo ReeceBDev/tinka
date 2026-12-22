@@ -158,20 +158,20 @@ try {
   console.log(JSON.stringify({stage:'cut success, denial, cross-tab cut race, repeat and busy defaults',assertions}));
   // The five new affordances make zero graph writes.
   await zero(()=>page.keyboard.press('/'),async()=>{assert.equal(await page.locator('#navigator-query').evaluate(el=>el===document.activeElement),true);assert.equal(await page.locator('#project-navigator').isVisible(),true);});
-  await page.keyboard.press('Escape');await page.locator('#board-info-toggle').click();await page.locator('#workspace-search').fill('Reading two');await page.keyboard.press('Escape');await page.locator('#viewport').focus();
+  await page.keyboard.press('Escape');await page.locator('#board-info-toggle').click();await page.locator('#workspace-favorites').click();await page.keyboard.press('Escape');await page.locator('#viewport').focus();
   const rendered=await page.locator('.workspace-card').evaluateAll(cards=>cards.map(c=>c.dataset.placement).sort());assert.ok(rendered.length>0);assert.ok(rendered.length<board(await snapshot()).placements.length);
   await zero(()=>page.keyboard.press('Meta+a'),async()=>assert.deepEqual(await selected(),rendered));
-  await page.locator('#board-info-toggle').click();await page.locator('#workspace-search').fill('Nothing matches this search');await page.locator('#board-info-toggle').click();await page.locator('#viewport').focus();
+  await page.locator('#board-info-toggle').click();await page.locator('#workspace-favorites').click();await page.locator('#workspace-archive').click();await page.locator('#board-info-toggle').click();await page.locator('#viewport').focus();
   await zero(()=>page.keyboard.press('Meta+a'),async()=>{assert.deepEqual(await selected(),[]);assert.equal(await page.evaluate(()=>String(window.getSelection())), '');});
-  await page.locator('#board-info-toggle').click();await page.locator('#workspace-search').fill('Reading two');await page.keyboard.press('Escape');await page.locator('#viewport').focus();await page.keyboard.press('Meta+a');
+  await page.locator('#board-info-toggle').click();await page.locator('#workspace-archive').click();await page.locator('#workspace-favorites').click();await page.keyboard.press('Escape');await page.locator('#viewport').focus();await page.keyboard.press('Meta+a');
   await zero(()=>page.keyboard.press('Enter'),async()=>assert.equal(await page.locator('#reader-dialog').isVisible(),false));
-  await select([ids[1]]);await zero(()=>page.keyboard.press('Enter'),async()=>{await page.locator('#reader-dialog[open]').waitFor();assert.equal(await page.locator('#reader-name').textContent(),'Reading two');});
+  await select([ids[0]]);await zero(()=>page.keyboard.press('Enter'),async()=>{await page.locator('#reader-dialog[open]').waitFor();assert.equal(await page.locator('#reader-name').textContent(),'Reading one');});
   // The active prototype owns its keys, including the text-editing case.
   const input=page.locator('#active-reader').contentFrame().locator('.item-full-frame').contentFrame().getByRole('textbox',{name:'Prototype input'});
   // Claim the prototype as a person does. The reader deliberately takes focus
   // back from a script-focused frame until the user interacts with it.
   await input.click();await zero(async()=>{for(const key of ['Meta+d','Meta+a','/','Shift+1','?'])await page.keyboard.press(key);},async()=>assert.equal(await page.locator('dialog.workspace-dialog[open]').count(),0));
-  await page.locator('#close-reader').click();await page.locator('#viewport').focus();await page.locator('#board-info-toggle').click();await page.locator('#workspace-search').fill('');await page.keyboard.press('Escape');await page.locator('#viewport').focus();
+  await page.locator('#close-reader').click();await page.locator('#viewport').focus();await page.locator('#board-info-toggle').click();await page.locator('#workspace-favorites').click();await page.keyboard.press('Escape');await page.locator('#viewport').focus();
   await page.locator('#zoom-slider').evaluate((el,value)=>{el.value=String(value);el.dispatchEvent(new Event('input',{bubbles:true}));},sliderFromZoom(.05));const zoomBefore=await page.locator('#zoom-slider').inputValue();
   await zero(()=>page.keyboard.press('Shift+1'),async()=>assert.notEqual(await page.locator('#zoom-slider').inputValue(),zoomBefore));
   await zero(()=>page.keyboard.press('?'),async()=>{await page.getByRole('dialog',{name:'Keyboard shortcuts'}).waitFor();assert.match(await page.getByRole('dialog',{name:'Keyboard shortcuts'}).textContent(),/Duplicate/);});
@@ -179,9 +179,9 @@ try {
   await page.locator('#board-info-toggle').click();await zero(()=>page.getByRole('button',{name:'Keyboard shortcuts',exact:true}).click(),async()=>page.getByRole('dialog',{name:'Keyboard shortcuts'}).waitFor());await page.keyboard.press('Escape');assert.equal(await page.locator('#board-info-toggle').evaluate(el=>document.activeElement===el),true);
   // Native editing, dialog, composing and modifier ownership. Ordinary menus
   // retain normal accelerator behavior when their focus is not an editor.
-  await page.locator('#board-info-toggle').click();await page.locator('#workspace-search').fill('native text');
-  await zero(async()=>{await page.keyboard.press('Meta+a');assert.equal(await page.locator('#workspace-search').evaluate(el=>el.selectionEnd-el.selectionStart),11);for(const key of ['Meta+d','?','/','Shift+1'])await page.keyboard.press(key);});
-  await page.locator('#workspace-search').fill('');await page.keyboard.press('Escape');await page.locator('#viewport').focus();await select([ids[0]]);
+  await page.locator('#chrome-search').click();await page.locator('#navigator-query').fill('native text');
+  await zero(async()=>{await page.keyboard.press('Meta+a');assert.equal(await page.locator('#navigator-query').evaluate(el=>el.selectionEnd-el.selectionStart),11);for(const key of ['Meta+d','?','/','Shift+1'])await page.keyboard.press(key);});
+  await page.locator('#navigator-query').fill('');await page.keyboard.press('Escape');await page.locator('#viewport').focus();await select([ids[0]]);
   await page.evaluate(()=>{const input=document.createElement('div');input.id='qa-editable';input.contentEditable='true';input.textContent='Native editable';document.body.append(input);input.focus();});
   await zero(async()=>{for(const key of ['Meta+d','Meta+a','/','Shift+1','?'])await page.keyboard.press(key);},async()=>assert.equal(await page.locator('dialog.workspace-dialog[open]').count(),0));await page.locator('#qa-editable').evaluate(el=>el.remove());
   await page.locator('#viewport').focus();await page.keyboard.press('?');await zero(()=>page.keyboard.press('Meta+d'));await page.keyboard.press('Escape');

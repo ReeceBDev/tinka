@@ -276,6 +276,11 @@ creation/update dates and optional withinBoardId scope. Compact results provide
 stable IDs, direct locations and links. Recursive scope is default; shared
 descendants are visited once. Limit is 1–100, default 25. Sort uses stable ID ties;
 the cursor binds query and workspace revision. Restart if it is stale.
+
+To see what actually changed last, use `workspace.search` with `{"view":"list"}`, or
+`{"view":"list","group":"board"}` for one entry per board. Its `changed` date ignores
+moves, stars and comments and includes edited files; `workspace.recent` sorts by the
+last write of any kind. List view matches every word in any order.
 `body:true` explicitly scans inline text/review notes, never linked resource files
 or remote pages. Use item.get/board.get for selected records. workspace.show is
 an explicit complete export and may be expensive. Browser Home/containment routes
@@ -614,9 +619,9 @@ renders every date with one readable formatter in the viewer's local time zone:
 "just now", "N min ago", "N hours ago" (same calendar day), "Yesterday, 3:40 PM",
 a weekday and time for 2–6 days back ("Sat, 9:12 AM"), then "Oct 21" this year or
 "Oct 28, 2025" for earlier years; future or clock-skewed times read "just now".
-The exact time ("Tuesday, November 3, 2026 at 3:58 PM") is one hover away. Home
-cards show when a board was created (the sort order) plus a quieter "edited" line;
-board-tiles show when their board was last edited; the Inspector shows both. When
+The exact time ("Tuesday, November 3, 2026 at 3:58 PM") is one hover away. Cards
+on a board and on Home carry one tag with the date they last changed; hover adds when
+they were created, and the Inspector shows both. When
 you write about dates in board text or handoffs, prefer the same forms rather
 than "3 days ago", which hides the time and cannot be placed on a calendar.
 

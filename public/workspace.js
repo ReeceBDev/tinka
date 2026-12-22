@@ -68,7 +68,7 @@ export class WorkspaceClient {
   async get(url) {
     const r = await fetch(url, { cache: "no-store" });
     const d = await r.json();
-    if (!r.ok) throw new Error(d.error || `Request failed (${r.status})`);
+    if (!r.ok) throw Object.assign(new Error(d.error || `Request failed (${r.status})`), {status:r.status});
     return d;
   }
   importFiles(files, metadata, signal, source) {

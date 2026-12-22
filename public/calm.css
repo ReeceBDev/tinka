@@ -150,9 +150,6 @@ body .canvas-footer .zoom-slider-row input[type=range] { flex: 1; width: auto; m
 #board-info .tk-seg { display: flex; width: 100%; box-sizing: border-box; border: 0; margin: 0; }
 #board-info .tk-seg > button { flex: 1; min-width: 0; min-height: 0; border: 0; padding: 0 6px; }
 #board-info .tk-seg > button[aria-pressed="true"] { background: var(--surface-2); color: var(--ink); box-shadow: var(--e1); border: 0; }
-#board-info .workspace-search { display: block; order: 0; min-width: 0; max-width: none; margin: 0; }
-#board-info .workspace-search input { box-sizing: border-box; display: block; width: 100%; height: var(--control-h); padding: 0 10px; border: 1px solid var(--field-line); border-radius: var(--r-md); background: var(--field); color: var(--ink); font: var(--t-md)/1.3 var(--font-ui); }
-#board-info .workspace-search input:focus { outline: none; border-color: var(--accent-ring); box-shadow: 0 0 0 3px var(--accent-soft); }
 #board-info .inspector-toggles > .tk-btn { flex: 1 1 0; min-width: 0; padding: 0 6px; }
 #board-info .inspector-edit-row .workspace-history-actions, #board-info .inspector-edit-row .workspace-clipboard-actions { display: contents; }
 #board-info .inspector-sec .tk-btn.tk-tonal { background: var(--hover); }
@@ -351,7 +348,7 @@ html[data-appearance="dark"] #world .workspace-tile-toolbar { --ink: #ecece5; }
 #world .workspace-place-only .workspace-preview-launch kbd { font: 500 var(--t-xs)/1 var(--font-ui); color: var(--ink-3); border: 1px solid var(--line); border-radius: 4px; padding: 2px 4px; background: var(--field); }
 #world .workspace-place-only:hover .workspace-preview-launch span, #world .workspace-place-only.selected .workspace-preview-launch span { opacity: 1; }
 
-/* Navigator reveal and moving into a board keep the one green. */
+/* Showing a found card and moving into a board keep the one green. */
 #world .workspace-card.navigator-revealed { outline: 3px solid var(--accent-ring) !important; outline-offset: 4px; box-shadow: var(--e2), 0 0 0 9px var(--accent-soft) !important; }
 
 /* ---------- Selection bar: one floating pill ---------- */
@@ -370,6 +367,14 @@ html[data-appearance="dark"] #world .workspace-tile-toolbar { --ink: #ecece5; }
 
 /* ---------- Grid layout keeps its comparison strip, with calm surfaces ---------- */
 body[data-board-layout="grid"] #world .workspace-grid-round > header h2 { font: 500 22px/1.2 var(--font-display); }
+
+/* Room above every row for the age tags; the sort sits with the first heading. */
+body[data-board-layout="grid"] #world .workspace-cards { row-gap: 34px; padding-top: 18px; }
+body[data-board-layout="grid"] #world .workspace-grid-round > header { align-items: center; margin-bottom: 6px; }
+.workspace-grid-sort { margin-left: auto; }
+/* Searching this board dims the rest; pointing at a panel row outlines its card. */
+#world.is-dimming :is(.workspace-card, .workspace-decoration):not(.is-match) { opacity: .22; }
+#world .workspace-card.is-pointed { outline: 3px solid var(--accent-ring); outline-offset: 4px; }
 
 /* ---------- Dialogs and toasts in the same family ---------- */
 body .workspace-toast { border-radius: var(--r-pill); background: var(--ink); color: var(--bg-chrome); box-shadow: var(--e3); border: 0; }
@@ -456,8 +461,8 @@ body .reader-header .item-star { background: transparent; border-color: transpar
 body .reader-header .item-star:hover { background: var(--hover); color: var(--ink); }
 body .reader-header .item-star[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); }
 body .reader-header .notes-toggle[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent-text); border-color: transparent; }
-/* A docked Navigator makes room for the floating view controls too. */
-body.navigator-docked .canvas-footer { left: var(--navigator-dock-width, 340px); }
+/* A docked left panel makes room for the floating view controls too. */
+body.navigator-docked .canvas-footer { left: var(--navigator-dock-width, 400px); }
 
 /* With an Inspector open, the floating bars stay clear of it (left is where, right is what). */
 @media (min-width: 721px) {
@@ -466,11 +471,11 @@ body.navigator-docked .canvas-footer { left: var(--navigator-dock-width, 340px);
 }
 /* Region labels stay readable over any authored board background. */
 #world .workspace-decoration.decoration-region:not(.whiteboard-shape) > .workspace-decoration-label { display: inline-block; width: auto; max-width: calc(100% - 20px); min-height: 0; margin: 10px; padding: 5px 10px; border-radius: var(--r-md); background: color-mix(in srgb, var(--surface-1) 82%, transparent); }
-/* With the floating Navigator open, the bottom islands stay clear of it too. */
-@media (min-width: 721px) {
-  body:has(#project-navigator:not([hidden])) .canvas-footer { left: 356px; }
-  body:has(#project-navigator:not([hidden])) #workspace-selection.workspace-selection { left: calc((100vw + 356px) / 2); bottom: 72px; max-width: calc(100vw - 380px); }
-  body:has(#project-navigator:not([hidden])):has(#workspace-item-controls, #board-info:not([hidden])) #workspace-selection.workspace-selection { left: calc((100vw - 20px) / 2); max-width: calc(100vw - 760px); }
+/* With the floating left panel kept open, the bottom islands stay clear of it too. */
+@media (min-width: 900px) {
+  body:has(#project-navigator:not([hidden], [data-state="peek"])) .canvas-footer { left: 416px; }
+  body:has(#project-navigator:not([hidden], [data-state="peek"])) #workspace-selection.workspace-selection { left: calc((100vw + 416px) / 2); bottom: 72px; max-width: calc(100vw - 440px); }
+  body:has(#project-navigator:not([hidden], [data-state="peek"])):has(#workspace-item-controls, #board-info:not([hidden])) #workspace-selection.workspace-selection { left: calc((100vw + 40px) / 2); max-width: calc(100vw - 820px); }
 }
 
 /* Numbers continue inside: a tile's number appears with its name in the top bar and reader. */
@@ -532,6 +537,7 @@ body.navigator-docked .canvas-footer { left: var(--navigator-dock-width, 340px);
 .tinka-overview .canvas-footer,
 .tinka-overview .project-navigator,
 .tinka-overview #world .workspace-select-dot,
+.tinka-overview #world .age-tag,
 .tinka-overview #world .workspace-tile-toolbar,
 .tinka-overview #world .workspace-resize,
 .tinka-overview #world .workspace-preview-launch,

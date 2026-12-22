@@ -4,7 +4,8 @@ import {watchChanges} from "./live.js";
 import {newestBoardsFirst} from "./board-order.js";
 import {reconcileChildren} from "./reconcile.js";
 import {coverMarkup,observeCovers} from "./board-covers.js";
-import {timeHTML,toDate} from "./relative-dates.js";
+import {toDate,everyMinute} from "./relative-dates.js";
+import {lastChanged,planAges,layoutAges,applyAges,ageTip,ageName,ageTagHTML,holds} from "./age-tags.js";
 import {
   WorkspaceClient,
   escape as esc,
@@ -17,49 +18,46 @@ import {
   showFailure,
 } from "./workspace.js";
 // Home view state shared by the graph Home and the legacy shelf (home.js owns the controls).
-export const homeView = { query: "", sort: "created", count: null };
-const TEN_MIN = 10 * 60e3, DAY = 24 * 60 * 60e3;
+export const homeView = { sort: "updated", count: null };
+const DAY = 24 * 60 * 60e3;
 const msOf = (value) => toDate(value)?.getTime() ?? NaN;
 const plural = (n, one, many = one + "s") => `${Number(n) || 0} ${Number(n) === 1 ? one : many}`;
-/** The last edit, only when it came meaningfully after creation. */
-export function editedAt(board) {
-  const created = msOf(board.createdAt), updated = msOf(board.updatedAt);
-  return Number.isFinite(updated) && (!Number.isFinite(created) || updated - created > TEN_MIN) ? updated : NaN;
-}
-/** Display order only. Newest keeps newestBoardsFirst semantics: equal dates keep
- *  source order and missing or invalid dates follow dated boards. */
+/** When a board last changed. A legacy board outside the shared workspace only has its last save;
+ *  a workspace board without a date could not be worked out, and shows none. */
+export const boardChanged = (board) => board.changed || (!board.ownerItemId && toDate(board.updatedAt || board.createdAt) ? { at: board.updatedAt || board.createdAt, basis: "atMost" } : null);
+export const SORT_LABELS = { updated: "last changed first", created: "newest created first", az: "by name" };
+/** Display order only. Equal dates keep source order; missing or invalid dates follow dated boards. */
 export function sortHomeBoards(list, sort = homeView.sort) {
   if (sort === "az")
     return [...list].sort((a, b) => String(a.title || "").localeCompare(String(b.title || ""), undefined, { sensitivity: "base", numeric: true }));
-  if (sort === "updated")
-    return newestBoardsFirst(list, (b) => {
-      const edited = editedAt(b), time = Number.isFinite(edited) ? edited : msOf(b.createdAt);
-      return Number.isFinite(time) ? new Date(time).toISOString() : undefined;
-    });
-  return newestBoardsFirst(list);
+  return newestBoardsFirst(list, sort === "created" ? undefined : (b) => boardChanged(b)?.at);
 }
-export function matchesHome(fields, query = homeView.query) {
-  const q = String(query || "").trim().toLocaleLowerCase();
-  return !q || fields.filter(Boolean).join(" ").toLocaleLowerCase().includes(q);
+/** Fill in every card's age tag. Grid cards keep their own cell, so only Canvas can crowd a tag. */
+export function tagHomeBoards(boards, boxes = null) {
+  const grid = document.getElementById("board-grid"), entries = boards.map((b) => ({ id: b.id, changed: boardChanged(b) }));
+  const { tags, uniform, summary } = planAges(entries), byId = new Map(boards.map((b) => [b.id, b]));
+  const cards = boards.map((b, i) => ({ id: b.id, ...(boxes?.[b.id] || { x: i * 1e5, y: 0, width: 260, height: 300 }) }));
+  const layout = uniform && summary ? null : layoutAges(cards, tags, { fold: false });
+  applyAges(grid, layout?.tags || new Map(), tags, (id) => ageTip(boardChanged(byId.get(id)), byId.get(id).createdAt), "home-board");
+  for (const el of grid.querySelectorAll("[data-age-name]")) {
+    const id = el.closest("[data-home-board]").dataset.homeBoard, name = ageName(boardChanged(byId.get(id) || {}), !!tags.get(id)?.newest);
+    if (el.textContent !== name) el.textContent = name;
+  }
+  const said = document.getElementById("age-summary");
+  const line = summary || (layout?.dated ? "" : lastChanged(boardChanged(newestBoardsFirst(boards, (b) => boardChanged(b)?.at)[0] || {})));
+  if (said) { said.textContent = line ? ` · ${line.charAt(0).toLowerCase()}${line.slice(1)}` : ""; said.hidden = !line; }
 }
 export const FALLBACK_ART = '<div class="sheet"></div><div class="sheet second"><b>Room for an idea.</b></div>';
 export const legacyCounts = (b) => [
   Number(b.conceptCount) ? plural(b.conceptCount, "experiment") : "No experiments yet",
   ...(b.buildingCount ? [`<span class="building">${Number(b.buildingCount)} taking shape</span>`] : []),
 ];
-/** Title, New pill, description and the date line. Counts are trusted markup. */
+/** Title, New pill, description and what the board holds. Counts are trusted markup.
+ *  The age tag on the card's edge is for the eye; the link's own name says the same. */
 export function boardInfo(board, { description = "", counts = [] } = {}) {
-  const created = msOf(board.createdAt), edited = editedAt(board);
+  const created = msOf(board.createdAt);
   const fresh = Number.isFinite(created) && Date.now() - created < DAY;
-  const byEdit = homeView.sort === "updated" && Number.isFinite(edited);
-  const primary = byEdit
-    ? timeHTML(edited, { prefix: "Edited ", verb: "Edited" })
-    : timeHTML(board.createdAt, { prefix: "Created ", verb: "Created" });
-  const secondary = !Number.isFinite(edited) ? ""
-    : byEdit ? timeHTML(board.createdAt, { prefix: "created ", verb: "Created" })
-    : timeHTML(edited, { prefix: "edited ", verb: "Edited" });
-  const line = [...counts, primary].filter(Boolean).join('<span class="board-sep" aria-hidden="true"> · </span>');
-  return `<div class="board-info"><div class="board-title-row"><h3 title="${esc(board.title)}">${esc(board.title)}</h3>${fresh ? '<span class="tk-new">New</span>' : ""}</div><p>${esc(description)}</p><div class="card-bottom"><span class="board-meta">${line}</span><span class="board-edited">${secondary}</span></div></div>`;
+  return `<div class="board-info"><div class="board-title-row"><h3 title="${esc(board.title)}">${esc(board.title)}</h3>${fresh ? '<span class="tk-new">New</span>' : ""}</div><p>${esc(description)}</p><div class="card-bottom"><span class="board-meta">${counts.filter(Boolean).join('<span class="board-sep" aria-hidden="true"> · </span>')}</span></div><span class="sr-only" data-age-name></span></div>${ageTagHTML}`;
 }
 const CHECK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 8.5 2.6 2.6L12.2 5.4"/></svg>';
 const CLOSE = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5.5 5.5 9 9m0-9-9 9"/></svg>';
@@ -95,7 +93,7 @@ export class WorkspaceHome {
     this.client.revision = ws.revision;
     this.toolbar = document.createElement("section");
     this.toolbar.className = "workspace-toolbar workspace-home-toolbar";
-    this.toolbar.setAttribute("aria-label", "Find and organize boards");
+    this.toolbar.setAttribute("aria-label", "Organize boards");
     this.toolbar.innerHTML =
       `<button type="button" class="tk-btn tk-sm" data-favorites aria-pressed="false">${STAR}Favorites</button><button type="button" class="tk-btn tk-sm" data-archive aria-pressed="false">Archive</button>`;
     document.querySelector(".shelf-heading").after(this.toolbar);
@@ -137,6 +135,7 @@ export class WorkspaceHome {
       }
     });
     this.canvas = new HomeCanvas(this);
+    everyMinute(() => this.tagAges());
     this.selectionGestures();
     this.render();
     this.liveDirty=false;
@@ -179,17 +178,14 @@ export class WorkspaceHome {
     const legacyAll = (this.catalog || []).filter(
       (b) => b.schemaVersion !== 2 && !this.archive && !this.favorites,
     );
-    const boards = visible.filter((b) =>
-      matchesHome([b.title, b.description, items.get(b.ownerItemId)?.description]),
-    );
-    const legacy = legacyAll.filter((b) => matchesHome([b.title, b.description]));
-    const shown = boards.length + legacy.length;
-    homeView.count?.(shown, visible.length + legacyAll.length);
+    const boards = visible, legacy = legacyAll;
+    this.shown = [...boards, ...legacy];
+    homeView.count?.(this.shown.length);
     // Selection never outlives a board's place on this Home view.
     const present = new Set(visible.map((b) => b.ownerItemId));
     for (const id of this.selected) if (!present.has(id)) this.selected.delete(id);
     const markup =
-      sortHomeBoards([...boards, ...legacy])
+      sortHomeBoards(this.shown)
         .map((b) => {
           if (b.schemaVersion !== 2) return this.legacyCard(b);
           const i = items.get(b.ownerItemId),
@@ -199,19 +195,16 @@ export class WorkspaceHome {
           const art = image
             ? `<img src="${esc(image)}" alt="">`
             : !cover?.tiles?.length && !b.itemCount
-              ? '<span class="board-empty">Empty board</span>'
+              ? `<span class="board-empty">${b.drawnCount ? "Drawings only" : "Empty board"}</span>`
               : coverMarkup(cover, b.id);
           const counts = [
-            b.itemCount ? plural(b.itemCount, "item") : "No items yet",
+            holds(b.itemCount, b.drawnCount),
             ...(b.roundCount ? [`${plural(b.roundCount, "prior round")}`] : []),
           ];
           return `<article data-home-board="${esc(b.id)}" data-home-item="${esc(i.id)}" class="board-card${selected ? " workspace-home-selected" : ""}"><button type="button" class="home-select-dot" data-home-select="${esc(i.id)}" aria-label="${selected ? "Deselect" : "Select"} ${esc(b.title)}" aria-pressed="${selected}">${CHECK}</button><a class="board-link" href="/boards/${encodeURIComponent(b.id)}/"><div class="board-art" aria-hidden="true">${art}</div>${boardInfo(b, { description: b.description || i.description || "A place to gather what you make.", counts })}</a></article>`;
         })
         .join("") +
-      (homeView.query.trim() && !shown
-        ? `<p class="board-none">No boards match “${esc(homeView.query.trim())}”.</p>`
-        : "") +
-      (homeView.query.trim() ? "" : '<button class="new-board empty-card" type="button"><span class="plus" aria-hidden="true">+</span><strong>New board</strong><small>A place for the next idea.</small></button>');
+      ('<button class="new-board empty-card" type="button"><span class="plus" aria-hidden="true">+</span><strong>New board</strong><small>A place for the next idea.</small></button>');
     const grid = document.getElementById("board-grid"), template = document.createElement("template");
     template.innerHTML = markup;
     reconcileChildren(grid,template.content);
@@ -225,6 +218,7 @@ export class WorkspaceHome {
     this.canvas?.render();
     this.syncSelection();
   }
+  tagAges() { tagHomeBoards(this.shown || [], this.canvas?.mode === "canvas" ? this.canvas.positions : null); }
   /** Card state and the floating bar, without rebuilding the grid. */
   syncSelection() {
     for (const card of document.querySelectorAll("#board-grid .board-card[data-home-item]")) {

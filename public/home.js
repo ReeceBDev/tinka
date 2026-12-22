@@ -4,8 +4,8 @@ import {mountAppearance} from './appearance.js';
 mountAppearance(document.querySelector('.masthead-tools'), { control: 'select' });
 import {watchChanges} from './live.js';
 import { openRemovalPrompt, openCoverPrompt } from './agent-prompt.js';
-import { WorkspaceHome, homeView, sortHomeBoards, matchesHome, boardInfo, legacyCounts, FALLBACK_ART } from './workspace-home.js';
-import { startLiveDates, installDateTooltip } from './relative-dates.js';
+import { WorkspaceHome, homeView, sortHomeBoards, boardInfo, legacyCounts, tagHomeBoards, SORT_LABELS, FALLBACK_ART } from './workspace-home.js';
+import { startLiveDates, installDateTooltip, everyMinute } from './relative-dates.js';
 import { bindBackdropDismiss } from './workspace.js';
 const $=id=>document.getElementById(id);
 let graphHome=null;
@@ -18,17 +18,16 @@ newBoardPrompt.querySelector('.workspace-close').onclick=()=>newBoardPrompt.clos
 const fallbackArtwork=FALLBACK_ART;
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function fileURL(id,value){const pieces=String(value||'').split('/');if(!value||pieces.some(p=>p==='..'||p.startsWith('.'))||String(value).startsWith('/')||String(value).includes('://'))return null;return `/boards/${encodeURIComponent(id)}/files/${pieces.map(encodeURIComponent).join('/')}`;}
-const SORT_LABELS={created:'newest first',updated:'recently edited first',az:'A to Z'};
-homeView.count=(shown,total)=>{
- $('board-count').textContent=homeView.query.trim()&&shown!==total?`${shown} of ${total} boards`:`${total} ${total===1?'board':'boards'}`;
+homeView.count=total=>{
+ $('board-count').textContent=`${total} ${total===1?'board':'boards'}`;
  $('sort-label').textContent=SORT_LABELS[homeView.sort];
 };
 function renderBoards(boards){
  lastBoards=boards;
- const shown=sortHomeBoards(boards.filter(b=>matchesHome([b.title,b.description])));
- homeView.count(shown.length,boards.length);
- const query=homeView.query.trim();
- $('board-grid').innerHTML=shown.map(b=>{const cover=fileURL(b.id,b.cover);return `<article class="board-card"><a class="board-link" href="/boards/${encodeURIComponent(b.id)}/"><div class="board-art" aria-hidden="true">${cover?`<img src="${escape(cover)}" alt="" loading="lazy">`:fallbackArtwork}</div>${boardInfo(b,{description:b.description||'A place to try things and see what happens.',counts:[...legacyCounts(b),...(b.roundCount?[`${Number(b.roundCount)} ${Number(b.roundCount)===1?'exploration':'explorations'}`]:[])]})}</a><div class="board-actions"><button type="button" class="tk-btn tk-sm" data-cover-board="${escape(b.id)}" aria-label="Change cover for ${escape(b.title)}">Change cover…</button><button class="remove-action remove-board tk-btn tk-sm" type="button" data-remove-board="${escape(b.id)}" aria-label="Remove ${escape(b.title)} board" title="Get a removal prompt">Remove…</button></div></article>`;}).join('')+(query&&!shown.length?`<p class="board-none">No boards match “${escape(query)}”.</p>`:'')+(query?'':'<button class="new-board empty-card" type="button"><span class="plus" aria-hidden="true">+</span><strong>New board</strong><small>Make a place for the next idea.<br>Your agent can take it from here.</small></button>');
+ const shown=sortHomeBoards(boards);
+ homeView.count(shown.length);
+ $('board-grid').innerHTML=shown.map(b=>{const cover=fileURL(b.id,b.cover);return `<article class="board-card" data-home-board="${escape(b.id)}"><a class="board-link" href="/boards/${encodeURIComponent(b.id)}/"><div class="board-art" aria-hidden="true">${cover?`<img src="${escape(cover)}" alt="" loading="lazy">`:fallbackArtwork}</div>${boardInfo(b,{description:b.description||'A place to try things and see what happens.',counts:[...legacyCounts(b),...(b.roundCount?[`${Number(b.roundCount)} ${Number(b.roundCount)===1?'exploration':'explorations'}`]:[])]})}</a><div class="board-actions"><button type="button" class="tk-btn tk-sm" data-cover-board="${escape(b.id)}" aria-label="Change cover for ${escape(b.title)}">Change cover…</button><button class="remove-action remove-board tk-btn tk-sm" type="button" data-remove-board="${escape(b.id)}" aria-label="Remove ${escape(b.title)} board" title="Get a removal prompt">Remove…</button></div></article>`;}).join('')+'<button class="new-board empty-card" type="button"><span class="plus" aria-hidden="true">+</span><strong>New board</strong><small>Make a place for the next idea.<br>Your agent can take it from here.</small></button>';
+ tagHomeBoards(shown);
  $('shelf-status').textContent=`${boards.length} ${boards.length===1?'board':'boards'} · Updates appear automatically`;
 }
 function rerender(){if(graphHome?.active)graphHome.render();else if(lastRevision!==null)renderBoards(lastBoards);}
@@ -66,28 +65,28 @@ document.addEventListener('error',event=>{if(event.target.matches?.('.board-art 
 let homeDirty=false,homeRunning=false;
 async function drainHome(){if(!homeDirty||homeRunning||document.querySelector('dialog[open]'))return;homeRunning=true;try{while(homeDirty){homeDirty=false;await refresh();}}finally{homeRunning=false;}}
 document.addEventListener('close',()=>drainHome(),true);
-// Find and sort. Sort persists per workspace; the find text is for this visit only.
-const find=$('home-find'),sortGroup=document.querySelector('.home-sort');
+// The sort persists per workspace. Finding a board or a Tinka is the panel's job, here as on a board.
+const sortGroup=document.querySelector('.home-sort');
 const sortKey=()=>config.workspaceId?`tinka/${config.workspaceId}/home-sort`:null;
 function setSort(value,{save=true}={}){
- if(!SORT_LABELS[value])value='created';
+ if(!Object.hasOwn(SORT_LABELS,value))value='updated';
  homeView.sort=value;
  for(const button of sortGroup.querySelectorAll('[data-sort]'))button.setAttribute('aria-pressed',String(button.dataset.sort===value));
  if(save&&sortKey())try{localStorage.setItem(sortKey(),value);}catch{}
 }
 sortGroup.addEventListener('click',e=>{const button=e.target.closest('[data-sort]');if(!button||button.dataset.sort===homeView.sort)return;setSort(button.dataset.sort);rerender();});
-find.addEventListener('input',()=>{homeView.query=find.value;rerender();});
-find.addEventListener('keydown',e=>{if(e.key!=='Escape')return;e.preventDefault();if(find.value){find.value='';homeView.query='';rerender();}else find.blur();});
+const openFind=()=>document.dispatchEvent(new CustomEvent('tinka:navigator-open'));
+$('home-find').onclick=openFind;
 const typing=el=>el?.closest?.('input,textarea,select,[contenteditable=""],[contenteditable="true"]');
-document.addEventListener('keydown',e=>{if(e.key!=='/'||e.metaKey||e.ctrlKey||e.altKey||e.defaultPrevented||typing(e.target)||document.querySelector('dialog[open]'))return;e.preventDefault();find.focus();find.select();});
+document.addEventListener('keydown',e=>{if(e.key!=='/'||e.metaKey||e.ctrlKey||e.altKey||e.defaultPrevented||typing(e.target)||document.querySelector('dialog[open]'))return;e.preventDefault();openFind();});
 try{const r=await fetch('/api/config');if(r.ok){config=await r.json();setPageVersion(config.version);$('workspace-name').textContent=`Tinka / ${config.projectLabel}`;document.title=`Tinka / ${config.projectLabel}`;$('project-label').textContent=config.projectLabel;
  const location=config.projectRoot||config.boardsRoot;
  if(location){$('project-location-label').textContent=config.projectRoot?'Project root':'Boards folder';$('project-location-path').textContent=location;$('project-location').hidden=false;}
  if(!config.projectRoot&&config.configPath){$('project-config-location').textContent=`Configuration: ${config.configPath}`;$('project-config-location').hidden=false;}
 }}catch{}
-try{setSort(sortKey()&&localStorage.getItem(sortKey())||'created',{save:false});}catch{setSort('created',{save:false});}
+try{setSort(sortKey()&&localStorage.getItem(sortKey())||'updated',{save:false});}catch{setSort('updated',{save:false});}
 if(config.workspaceId)new ProjectNavigator(config).mount(document.querySelector('.masthead .brand'));
-installDateTooltip();startLiveDates(document);
+installDateTooltip();startLiveDates(document);everyMinute(()=>{if(!graphHome?.active&&lastRevision!==null)tagHomeBoards(lastBoards);});
 try{graphHome=new WorkspaceHome(config);if(!await graphHome.init())await refresh();}catch{await refresh();}finally{finishHomeSetup();}
 
 window.__tinkaAutoReload=async()=>{

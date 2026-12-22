@@ -4,11 +4,16 @@
   "tools": [
     {
       "name": "workspace.search",
-      "description": "Search metadata deterministically across nested boards. Defaults to compact title/description matches; body explicitly scans inline text and review notes, never resource files.",
+      "description": "Search metadata deterministically across nested boards. Defaults to compact title/description matches; body explicitly scans inline text and review notes, never resource files. view \"list\" instead returns what changed last: one row per board or Tinka with its place, light preview and changed time (content changes only, including edited files; never moves, stars or comments), matching every word of query in any order. In list view use kind, boardId, group, sort changedAt/title, direction, changedAfter, limit and cursor only.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "view": {
+            "enum": [
+              "list"
+            ]
+          },
           "query": {
             "type": "string"
           },
@@ -16,7 +21,18 @@
             "enum": [
               "all",
               "items",
-              "boards"
+              "boards",
+              "here"
+            ]
+          },
+          "boardId": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$",
+            "maxLength": 128
+          },
+          "group": {
+            "enum": [
+              "board"
             ]
           },
           "fields": {
@@ -48,11 +64,15 @@
           "updatedBefore": {
             "type": "string"
           },
+          "changedAfter": {
+            "type": "string"
+          },
           "sort": {
             "enum": [
               "title",
               "createdAt",
-              "updatedAt"
+              "updatedAt",
+              "changedAt"
             ]
           },
           "direction": {

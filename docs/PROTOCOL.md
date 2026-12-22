@@ -499,7 +499,7 @@ Collection covers are derived at read time from up to four visible placements in
 
 Local HTML cover thumbnails load from `/frames/items/ID/cover.html?v=REVISION`; the earlier `/api/items/ID/cover-thumbnail` path remains an alias. They use an inert sandbox with an opaque origin. The response adds a fixed script that posts `{tinkaCoverReady:ITEM_ID}` to the parent after load; the client keeps each cover frame invisible above its typed placeholder until that signal arrives, so blocked, failed or slow frames never show as blank cells. Local render scripts and styles can draw the design; parent access, storage, forms, nested frames, network APIs and remote assets are unavailable. Applications requiring those capabilities should supply a saved preview image. Relative local static assets are fingerprinted within their declared resource root with a bounded dependency walk (64 files, eight levels); content changes update the affected thumbnail while ordinary placement and review edits retain existing media documents.
 
-Grid and Canvas use the same placements. Review order is separate from freeform geometry and remains suitable for comparison. Graph boards retain the comparison reader's previous/next stepping, revisions, notes/star, sizing, standalone opening and browser Back/Forward behavior. The compact header shows Home, an explicit parent return when applicable, one current title and the Navigator toggle on the left, with Find, Undo/Redo, the Inspector and + Add on the right. The board Inspector contains Grid/Canvas, the browser-local Dots/Grid/Plain background (Plain until chosen), canvas filtering, recent, starred and archive views, board details, export and help. The background preference is not board metadata; no schema field was added for it. A valid `?from=BOARD_ID` retains the entry parent; ambiguous parents without entry context open a chooser. An opened item keeps the board's header pattern and zoom pill: Home, ‹ its board, one current item title with a where-you-are path (closing on a press outside it or Escape), a ↓ Board chip when the item has a board, and a ‹ n / N › stepper fixed at the right end of the title row, and its own canvas zoom; the % menu holds window size, version, light, type size and standalone opening, and its Inspector holds item actions. Stepping replaces the browser history entry; opening, going up and going down add one. Search, recent, starred and archive views operate on canonical items; a shared reference does not create another source of truth.
+Grid and Canvas use the same placements. Review order is separate from freeform geometry and remains suitable for comparison. Graph boards retain the comparison reader's previous/next stepping, revisions, notes/star, sizing, standalone opening and browser Back/Forward behavior. The compact header shows Home, an explicit parent return when applicable, one current title and the Navigator toggle on the left, with Find, Undo/Redo, the Inspector and + Add on the right. The board Inspector contains Grid/Canvas, the browser-local Dots/Grid/Plain background (Plain until chosen), starred and archive views, board details, export and help. The background preference is not board metadata; no schema field was added for it. A valid `?from=BOARD_ID` retains the entry parent; ambiguous parents without entry context open a chooser. An opened item keeps the board's header pattern and zoom pill: Home, ‹ its board, one current item title with a where-you-are path (closing on a press outside it or Escape), a ↓ Board chip when the item has a board, and a ‹ n / N › stepper fixed at the right end of the title row, and its own canvas zoom; the % menu holds window size, version, light, type size and standalone opening, and its Inspector holds item actions. Stepping replaces the browser history entry; opening, going up and going down add one. Search, starred and archive views operate on canonical items; a shared reference does not create another source of truth.
 
 ### Opened resource surface
 
@@ -584,6 +584,64 @@ at eight with a total count. Recursive traversal is iterative and deduplicated;
 stable IDs break sort ties. Cursors bind query/workspace/revision and return 409
 after change. body:true scans inline text/review notes only. GET `/api/search`
 uses the same fields, comma-separated fields and true/false boolean parameters.
+
+#### What changed last: `view:"list"`
+
+`workspace.search {view:"list"}` and GET `/api/search?view=list` return one row per
+board or Tinka (a board and its card are one row), newest change first. Options:
+query, kind all/items/boards/here, boardId (the board being viewed; required for
+`here`), group board, sort changedAt/title, direction, changedAfter, limit 1–100 and
+cursor. Any other option is a 400. Things archived, deleted or on no board are left out.
+
+Every word of the query must appear, in any order, in a name, description, place or
+text drawn on a board, ignoring case and accents. Signs inside a word count (`0.6.1`,
+`C++`) and a sign between short words joins them (`A / B`); one or two characters
+must begin a word. A place narrows a search but never matches alone. Rows whose name
+matches come first (`match.name`), then the rest; each part is newest first. `counts`
+gives the total for each kind. When nothing matches, `words` says how many rows each
+word of three or more characters would find alone.
+
+A row has type, id, title, cardTitle (a board card with another name), description,
+kind, createdAt, changed, star, itemCount and drawnCount (boards; every drawn element), place `{boardId,placementId}` or
+null on Home, trail `[{id,title}]`, placeCount, here, preview, match and url. Preview
+is `{kind:"image"|"html"|"pdf",resource,revision}`, `{kind:"image",url}`,
+`{kind:"text",text}` or, for a board, `{kind:"board",tiles}` with up to four of
+these, each with its placementId and itemId.
+
+`group:"board"` returns `entries` instead: one per board, for its newest run of
+changes with gaps of 30 minutes or less. Each has board `{id,title,cardTitle?,trail,drawnCount}`,
+changed, from (when the run began), boardAdded, counts `{added,edited}`, total,
+placementIds (up to 200) and rows, the newest eight changed Tinkas with their
+placementId, changed and preview. A run names changes on that board itself; a new
+nested board is its own entry and not also its parent's.
+
+#### Changed dates
+
+`changed:{at,what,basis,via?}` says when the content last changed. Adding, renaming,
+describing and editing count, as do drawn text and elements on a board and what is on
+it. Moving, resizing, grouping, restyling, starring, voting, commenting, build state,
+archiving and viewing do not. A Tinka is also as new as its files: its resource,
+preview, `-vN.html` family and the local scripts, styles and images its page loads,
+except files loaded by Tinkas that have no board in common. A board is as new as
+anything inside it, and `via` names what moved its date.
+
+- basis `recorded`: Tinka recorded the change or its creation.
+- basis `file`: a file's time on disk. File times from the moment of a clone, copy or
+  pull are ignored; Tinka recognises one by metadata files it did not write itself.
+- basis `atMost`: no later than this. The stamp predates recorded changes, or was
+  written by an older Tinka or a migration, and may be a move, star or archive.
+
+Items and boards store an optional `changed {at,what,sum,atMost?,wrote?,copied?}`,
+written only by Tinka and refused in patches. `sum` fingerprints the ID and content;
+when it no longer matches, an older app or a hand edit wrote the content and the
+record is not used. Read the derived dates from responses, not this field.
+`updatedAt` keeps its meaning, the last ordinary write of any kind, and
+`workspace.recent`, default searches and conflict checks do not use `changed`.
+Graph board responses add response-only `changes:{items:{ID:changed},boards:{ID:changed}}`
+for the board and what is on it. The map is optional: `?changes=0` omits it, and so does
+damaged metadata elsewhere in the workspace, which must not close this board; each board in the `home` and
+`graph` workspace views has the derived `changed`, and `home` boards a `drawnCount`. Dates are worked out on every read,
+and reading writes no board data.
 
 The optional external `.discovery` cache contains 32 shards per collection and a
 small manifest binding format, durable workspace, revision, source fingerprints
@@ -1163,8 +1221,8 @@ Each experiment and board has a **Remove…** action that prepares a copyable ag
 
 When the owner supplies a removal prompt, remove exactly that target. For an experiment, save a recoverable manifest copy in the board's `.state` folder, then remove its concept and revision entries from `rounds.json`. Keep its files, shared dependencies, notes and build history; leave other IDs, numbering and rounds intact. For a board, move its complete folder to a recoverable archive outside `boardsRoot`, preserving all contents. Report the archive or snapshot location and verify that the target has disappeared from the review surface. Do not recreate removed reference material. An already absent target is a completed removal, not permission to choose a substitute.
 
-Boards on Home appear newest-created first, including graph and legacy boards
-together. Nested board cards in Grid use the child board’s creation date within
+Boards on Home appear last-changed first by default, including graph and legacy
+boards together. In a board's Grid, Board order (the default) places nested board cards by the child board’s creation date within
 each retained round, sorting only among board-card slots. Other items, Canvas
 geometry, saved review order and reader comparison order stay intact. Renames,
 notes and edits do not change this display order. Equal dates retain source order;
@@ -1274,25 +1332,78 @@ rejected and reported, with a visible rollback where the action had moved anythi
 
 ## Project Navigator
 
-Home and every board expose a read-only Navigator panel. It uses the existing
-compact graph view and paginated `/api/search` names/descriptions search; no
-metadata, schema, resource or cross-project discovery API is added. Scopes are
-Whole project, This board and This board and descendants. Canonical board owners
-and matching board results coalesce in the displayed list. The tree shows current
-ancestry, current board and shared references, with finite traversal even for
-manually malformed cycles. Legacy boards are listed/searchable by board name;
-legacy experiments are outside graph discovery.
+Home and every board share one read-only panel at the left, labelled "Recent and
+find" (`public/navigator.js`; markup `navigator-rows.js`, pictures
+`navigator-pictures.js`). It reads `/api/search?view=list` and the compact graph
+view and writes no metadata.
 
-Result location links use `/boards/ID/?reveal=PLACEMENT_ID`. The target board
-clears only its current in-memory filters, selects the active placement, centers
-it at up to natural size, focuses its Open control and announces the result.
-Responsive viewport changes keep that found target visible until the user resumes
-canvas navigation. Saved placement geometry and Grid/Canvas preferences stay
-unchanged. Navigation saves the origin tab viewport for browser Back. Missing or
-archived targets report their unavailability without substituting another item.
-Navigator handles focus, ArrowDown/ArrowUp between rows, native Tab and Escape (clear the search, then close) in a
-non-modal left side panel that closes on click-away unless Keep open docks it; canvas filtering remains explicitly separate in the Inspector.
-Recently visited boards and the dock choice are browser-local per workspace; no metadata is written.
+- **Opening.** The pointer resting 160 ms on the toggle shows it (a *peek*) without
+  moving focus; never with a button held, during a drag, or for touch. A peek closes
+  320 ms after the pointer leaves, 700 ms on the way from the toggle to the panel;
+  the strip by the window's edge and outside the window count as staying. Clicking the
+  toggle or the search field, typing, or the pin *holds* it: Escape, a pick, a press
+  elsewhere or the toggle closes it. Opening a run or changing view does not hold it.
+  While a peek shows and no text field, editor or menu has focus, typing goes to its search
+  from the first character and holds it; arrows, Delete, Backspace, Enter and a first Space
+  do nothing, and Command/Control/Option chords keep their meaning. A sandboxed page that
+  has focus inside an opened Tinka keeps its own keys.
+  Cmd/Ctrl-K, `/` and Find open it held, in search. Escape clears the search, then
+  closes and returns focus. ArrowDown/ArrowUp move between rows.
+- **Docking.** The pin docks it at 400 px (windows 720 px and wider), browser-local per
+  workspace. Its view and search survive a reload in that tab.
+- **Views.** *Recent*: `group=board` entries, about 14 open, older ones folded to one
+  line per month; a run lists up to eight Tinkas and says how many more. *This board*:
+  `kind=here`, newest first (not on Home). *All boards*: the graph tree by name, open to
+  the current board, with finite traversal even for manually malformed cycles. The list
+  is read again on opening, on this board's live changes, and each minute while docked.
+- **Search.** All, Boards, Tinkas and This board replace the views while there is a
+  query. This board dims cards that do not match (`#world.is-dimming`) and neither hides
+  nor moves any. When nothing matches, only single words that would match are offered.
+- **Pictures.** Images and text are drawn directly. An HTML item uses the sandboxed
+  `/frames/items/ID/cover.html` frame, loaded only once its row scrolls into view, two at
+  a time and at most 12 alive, inert, behind its kind icon until ready, and kept between
+  openings.
+
+Result links use `/boards/ID/?reveal=PLACEMENT_ID`. The target board clears only its
+current in-memory filters, brings the placement into view at up to natural size,
+rings it for about three seconds, focuses its Open control and announces the result.
+A Recent row carries its run in `sessionStorage` (`reveal-run`), so the board frames
+and rings every changed placement, focuses the newest and selects nothing. Responsive
+viewport changes keep a found target visible until the user resumes canvas navigation.
+Saved placement geometry and Grid/Canvas preferences stay unchanged. Navigation saves
+the origin tab viewport for browser Back. Missing or archived targets report their
+unavailability without substituting another item.
+
+### Dates on cards and sorting
+
+`public/age-tags.js` owns the wording, the newest group and the layout for boards
+(Canvas and Grid) and Home. Dates come only from `changes` (boards) and
+`boards[].changed` (Home); without them a card shows no date.
+
+- Wording follows `relative-dates.js`. Two cards that would read the same day also get
+  the time. Short of room the time goes, then the date; a date other than today or
+  yesterday never appears without its day.
+- The newest group is everything within ten minutes of the newest; over a third of the
+  board it narrows to the same minute; still over half, nothing is marked.
+- A tag keeps its screen size, sits on the card's top edge and covers no name, control,
+  drawn text or other card. Without room the newest keeps a dot. When none of the newest
+  can show its date, no older card shows one either.
+- Cards that would all read the same show no tags; the status line and the board
+  Inspector say it once, and only what is true of the whole board. When its own date
+  agrees, to the minute or else the day: "All changed Oct 21" ("by" when a part is only
+  known to be no later, or drawings have no date). When it changed on a later day: "Cards
+  all Oct 21 · board changed Nov 6". When neither is true, or the status line is hidden or
+  too narrow, the cards keep their tags.
+- When no card shows a date, the line says "Last changed Nov 21", the board's own date.
+- A saved file brings new dates without a redraw: tags, the line and button names change in
+  place after one read of the board. A Grid sorted by Last changed reorders once no menu,
+  editor or drag is open.
+- `basis: "atMost"` reads "No later than …" on hover and in the accessible name. Every
+  card's Open control includes its changed date.
+
+A board's Grid sorts by Board order (the default: saved order, nested boards newest
+created first in their own slots), Last changed or Name, browser-local per board. Home
+sorts by Last changed (the default), Newest created or Name. Sorting is only a view.
 
 Tile surfaces use opaque tonal stone in Light and green-stone in Dark, with
 14-unit host insets and no decorative resting outline. Authored preview content

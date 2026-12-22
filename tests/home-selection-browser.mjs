@@ -153,8 +153,8 @@ try {
   await page.mouse.click(d.x-18,d.y-12);
   await expectSelected([],'empty click clears');
   await card('Beta').locator('h3').click({modifiers:['Shift']});
-  await page.locator('#home-find').focus();await page.keyboard.press('Escape');
-  await expectSelected(['Beta'],'Escape in the find field keeps the selection');
+  await page.locator('#home-find').click();await page.locator('#navigator-query').focus();await page.keyboard.press('Escape');
+  await expectSelected(['Beta'],'Escape in the search panel keeps the selection');
   await page.evaluate(()=>document.activeElement.blur());
   await page.keyboard.press('Escape');
   await expectSelected([],'Escape clears');assert(await bar.isHidden());

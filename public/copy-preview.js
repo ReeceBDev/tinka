@@ -77,7 +77,7 @@ function imageStill(image) {
   return imageCopy;
 }
 
-const controls = '.workspace-select-dot,.workspace-tile-more,.workspace-tile-toolbar,.workspace-preview-launch,.workspace-resize,[data-placement-resize]';
+const controls = '.workspace-select-dot,.workspace-tile-more,.age-tag,.workspace-tile-toolbar,.workspace-preview-launch,.workspace-resize,[data-placement-resize]';
 export function copyCardPreview(card, title, reserveStill) {
   const copyNode = node => {
     if (node.nodeType !== 1) return node.cloneNode(false);

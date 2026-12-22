@@ -453,7 +453,7 @@ try{
   const base=await length();
   const baseHistoryLength=await historyLength();
   // Removed chrome stays removed; the board footer carries the view controls.
-  assert.equal(await h.locator('select:not(#navigator-scope):not([aria-label="Appearance"])').count(),0);
+  assert.equal(await h.locator('select:not([aria-label="Appearance"])').count(),0);
   // One in the board's Inspector, one in an opened Tinka's.
   assert.equal(await h.getByRole('group',{name:'Appearance',includeHidden:true}).count(),2);
   assert.equal(await h.getByRole('combobox',{name:'Appearance',includeHidden:true}).count(),0);

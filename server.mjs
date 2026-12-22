@@ -12,6 +12,7 @@ import {boardDirectory,existingInside,HttpError,safeRelative} from './lib/paths.
 import {readWorkspace,workspaceHeader,workspaceView,getBoardSnapshot,getItemSnapshot,boardExists,applyOperation,applyFileImport} from './lib/workspace.mjs';
 import {listTools,callTool,toolDefinition} from './lib/tools.mjs';
 import {discoveryCatalog,searchWorkspace} from './lib/discovery.mjs';
+import {boardChanges,listWorkspace} from './lib/recent.mjs';
 import {listFeedback} from './lib/feedback.mjs';
 import {listHighlights} from './lib/highlights.mjs';
 import {migrateLegacy} from './lib/migrate.mjs';
@@ -197,9 +198,9 @@ export function createAppServer(config,{updates=createUpdateService(config)}={})
         sendJson(res,200,await listFeedback(config,input));return;
       }
       if(pathname==='/api/search'&&method==='GET'){
-        const input=Object.fromEntries(url.searchParams);for(const key of ['recursive','includeArchived','includeDeleted','body'])if(input[key]!==undefined){if(!['true','false'].includes(input[key]))throw new HttpError(400,`${key} must be true or false.`);input[key]=input[key]==='true';}if(input.limit!==undefined)input.limit=Number(input.limit);if(input.fields!==undefined)input.fields=input.fields.split(',');sendJson(res,200,await searchWorkspace(config,input));return;
+        const input=Object.fromEntries(url.searchParams);for(const key of ['recursive','includeArchived','includeDeleted','body'])if(input[key]!==undefined){if(!['true','false'].includes(input[key]))throw new HttpError(400,`${key} must be true or false.`);input[key]=input[key]==='true';}if(input.limit!==undefined)input.limit=Number(input.limit);if(input.fields!==undefined)input.fields=input.fields.split(',');sendJson(res,200,await (input.view==='list'?listWorkspace:searchWorkspace)(config,input));return;
       }
-      if(pathname==='/api/workspace'&&method==='GET'){const view=url.searchParams.get('view');if(view){sendJson(res,200,view==='header'?await workspaceHeader(config):await workspaceView(config,view,{covers:url.searchParams.get('covers')!=='0'}));return;}const workspace=await readWorkspace(config,{covers:url.searchParams.get('covers')!=='0'});sendJson(res,200,workspace?{...workspace,enabled:true}:{enabled:false,revision:0});return;}
+      if(pathname==='/api/workspace'&&method==='GET'){const view=url.searchParams.get('view');if(view){sendJson(res,200,view==='header'?await workspaceHeader(config):await workspaceView(config,view,{covers:url.searchParams.get('covers')!=='0',changes:true}));return;}const workspace=await readWorkspace(config,{covers:url.searchParams.get('covers')!=='0'});sendJson(res,200,workspace?{...workspace,enabled:true}:{enabled:false,revision:0});return;}
       if(pathname==='/api/imports'&&method==='POST'){
         await checkWrite(req,server,config);
         const controller=new AbortController();
@@ -261,7 +262,9 @@ export function createAppServer(config,{updates=createUpdateService(config)}={})
           }
         }else if(method==='GET'){
           const graph=await loadGraphBoard(config,id,{versionStacks:resource!=='live'});
-          if(graph){if(resource==='live'){const key=`workspace:${id}`;if(!live.has(key))live.set(key,createWorkspaceLiveState(config,id));sendJson(res,200,await live.get(key)());return;}sendJson(res,200,graph);return;}
+          if(graph){if(resource==='live'){const key=`workspace:${id}`;if(!live.has(key))live.set(key,createWorkspaceLiveState(config,id));sendJson(res,200,await live.get(key)());return;}// Dates read the whole workspace. Damage elsewhere in it must not close this board.
+            const changes=url.searchParams.get('changes')==='0'?null:await boardChanges(config,id).catch(()=>null);
+            sendJson(res,200,changes?{...graph,changes}:graph);return;}
           if(resource==='live'){
             if(!live.has(id))live.set(id,createLiveState(config,id));
             sendJson(res,200,await live.get(id)());return;

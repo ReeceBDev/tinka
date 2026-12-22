@@ -56,7 +56,7 @@ const iconFor = type => ICONS[{html:'html',image:'image',markdown:'doc',text:'do
 export const coverIcon = type => `<svg class="workspace-cover-icon" viewBox="0 0 20 20" aria-hidden="true">${iconFor(type)}</svg>`;
 // Live miniature frames are capped per page; the rest keep their typed placeholder.
 const MINI_FRAME_CAP = 12;
-const frameURL = (itemId, revision) => `/frames/items/${encodeURIComponent(itemId)}/cover.html?v=${encodeURIComponent(revision || '')}`;
+export const frameURL = (itemId, revision) => `/frames/items/${encodeURIComponent(itemId)}/cover.html?v=${encodeURIComponent(revision || '')}`;
 
 // A miniature is used only when its tiles stay legible at a typical window size.
 export function miniatureFits(layout) {

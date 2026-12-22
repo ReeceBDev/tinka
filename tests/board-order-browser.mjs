@@ -38,7 +38,8 @@ try {
     while(Date.now()<end){if(JSON.stringify(await read())===JSON.stringify(expected))return;await page.waitForTimeout(100);}
     assert.deepEqual(await read(),expected);
   };
-  await page.goto(base);await waitOrder(homeOrder,['zulu','alpha','unknown']);
+  // Last changed is the default; this file is about the order boards were created in.
+  await page.goto(base);assert.equal(await page.locator('[data-sort=updated]').getAttribute('aria-pressed'),'true');await page.locator('[data-sort=created]').click();await waitOrder(homeOrder,['zulu','alpha','unknown']);
   await page.screenshot({path:path.join(evidence,'home-legacy-1440.png')});
   await op('createBoard',{id:'middle',title:'Middle graph'});await stamp('middle','2022-01-01');
   await page.reload();await waitOrder(homeOrder,['zulu','middle','alpha','unknown']);
