@@ -37,7 +37,9 @@ async function settleRequests(server,timeout=10000){
 export function closeAppServer(server){
   // Resolve only after the sockets close and every accepted request handler has settled: a
   // client that disconnects mid-request (a closing browser, say) frees its socket while the
-  // handler may still be taking the metadata lock or writing derived indexes.
+  // handler may still be taking the metadata lock or writing derived indexes. Live updates read
+  // outside any request, so their lock-taking reads are tracked too: exiting during one would
+  // leave a lock nobody owns.
   if(!closing.has(server)){server.pushHub?.close();server.inboxWaiter?.stop();closing.set(server,new Promise(resolve=>server.close(resolve)).then(()=>settleRequests(server)));}
   return closing.get(server);
 }
@@ -126,9 +128,11 @@ export function createAppServer(config,{updates=createUpdateService(config)}={})
   const live=new Map();
   // Board reads take the workspace lock. Boards build concurrently, but their
   // reads queue here, so they never crowd the lock against each other or writes.
+  // Once the server is closing, a read still queued never starts.
   let reading=Promise.resolve();
-  const push=createPushHub(config,{snapshot:async(id,memo)=>{
-    const read=reading.then(()=>loadGraphBoard(config,id));reading=read.catch(()=>{});
+  const track=task=>{const done=()=>server.activeRequests.delete(task);server.activeRequests.add(task);task.then(done,done);return task;};
+  const push=createPushHub(config,{track,snapshot:async(id,memo)=>{
+    const read=track(reading.then(()=>{if(closing.has(server))throw new HttpError(503,'Tinka is stopping.');return loadGraphBoard(config,id);}));reading=read.catch(()=>{});
     const graph=await read;
     return graph?buildWorkspaceLiveState(config,id,{board:graph,memo}):createLiveState(config,id,{cacheMs:0})();
   }});
