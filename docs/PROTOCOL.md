@@ -999,6 +999,10 @@ before the next check. The hub tears down watchers/timers when the last client l
 watchers or snapshot reads report reconnecting and retry with 1.5–30 second
 backoff; healthy roots do not get a periodic reconciliation loop.
 
+A hidden tab closes its stream, because browsers allow about six connections per
+host, and reconnects when shown. A page that opens hidden first synchronizes once,
+so it can tell later that its files changed.
+
 Initial connection, reconnection, visibility return and online return synchronize
 current state rather than replaying an event history. Generation IDs are process
 local and may restart. Before an in-place update stops the server, the hub emits

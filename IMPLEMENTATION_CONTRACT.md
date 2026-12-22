@@ -437,7 +437,8 @@ historical variants decline annotation creation.
 
 Project-local SSE /api/events is runtime-identity guarded, watcher-driven and
 instance-owned. Home invalidations and existing board snapshots resync every
-connection, including reconnect/visibility/online return. Healthy 15s heartbeats
+connection, including reconnect/visibility/online return. A hidden tab closes its stream
+after its first sync and reconnects when shown. Healthy 15s heartbeats
 read no files; 850ms event coalescing shares builds per subscribed board, boards
 build concurrently, and a new subscriber skips the coalescing delay. Resource
 stamps are stat-only (size, mtime, ctime, inode): the file itself, or an HTML/Markdown page's directory. Limits:
