@@ -8,6 +8,7 @@ import {promisify} from 'node:util';
 import {main} from '../cli.mjs';
 import {loadConfig} from '../lib/config.mjs';
 import {listen,closeAppServer} from '../server.mjs';
+import {createPushHub} from '../lib/push.mjs';
 const run=promisify(execFile),pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function fixture(t){
   const root=await mkdtemp(path.join(os.tmpdir(),'tinka-push-')),configPath=path.join(root,'config.json'),boards=path.join(root,'boards');
@@ -59,4 +60,27 @@ test('push runtime/origin guards and independent instances isolate notifications
   await sa.until((_e)=>sa.events.length>aCount);
   await pause(1200);assert.equal(sb.events.length,bCount);
   await closeAppServer(a.server);assert.equal((await fetch(b.base+'/api/health')).status,200);
+});
+
+// A response double: records when each snapshot frame is written, per board.
+function subscriber(hub,board,start){
+  const res={destroyed:false,writableEnded:false,writableLength:0,snapshots:[],writeHead(){},once(){},end(){this.writableEnded=true;},write(chunk){if(/^event: snapshot$/m.test(chunk))res.snapshots.push(Date.now()-start);}};
+  hub.subscribe({},res,board);return res;
+}
+async function settled(res,timeout=10000){const start=Date.now();while(!res.snapshots.length&&Date.now()-start<timeout)await pause(10);return res.snapshots[0];}
+
+test('a slow board delays no other board, and a new subscriber never waits for the debounce',async t=>{
+  const f=await fixture(t),calls=[];
+  // The debounce is far longer than any build, so waiting on it would show.
+  const hub=createPushHub(f.config,{coalesceMs:5000,snapshot:async(board,memo)=>{calls.push([board,memo]);await pause(board==='heavy'?1200:0);return {revision:board};}});
+  t.after(()=>hub.close());
+  const start=Date.now(),heavy=subscriber(hub,'heavy',start),small=subscriber(hub,'small',start);
+  assert.ok(await settled(small)<600,'the small board is sent before the heavy board finishes');
+  assert.ok(await settled(heavy)>=1100);
+  assert.equal(calls[0][1],calls[1][1],'boards of one flush share one memo');
+  hub.invalidate();await pause(100);
+  assert.ok(await settled(subscriber(hub,'fresh',Date.now()))<600,'a pending filesystem debounce does not hold a new subscriber');
+  await pause(200);
+  // A flush is rebuilding the heavy board: the newcomer waits for it, not for a fresh debounce.
+  assert.ok(await settled(subscriber(hub,'other',Date.now()))<2500,'a subscriber arriving mid-flush gets an immediate follow-up');
 });
