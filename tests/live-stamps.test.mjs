@@ -83,3 +83,24 @@ test('a version stack keeps sibling-stable stamps and a flush memo scans each fo
   assert.notEqual(styled.items.story.versionRevisions['file-v1'],added.items.story.versionRevisions['file-v1']);
   assert.equal(styled.items.still.revision,first.items.still.revision);
 });
+
+test('an SVG posted as a page follows the stylesheet beside it',async t=>{
+  const f=await fixture(t);
+  await writeFile(f.file('page/chart.svg'),'<?xml-stylesheet href="chart.css"?><svg xmlns="http://www.w3.org/2000/svg"/>');await rewrite(f.file('page/chart.css'),'rect { fill: navy; }',0);
+  await f.op({type:'createItem',boardId:'ideas',item:{id:'chart',title:'Chart',content:{kind:'html',resource:{rootId:'assets',path:'page/chart.svg'}}}});
+  const first=await f.live();
+  await rewrite(f.file('page/chart.css'),'rect { fill: teal; }',30);
+  assert.notEqual((await f.live()).items.chart.revision,first.items.chart.revision);
+});
+
+test('a same-size edit in place changes a live stamp even when its modified time is put back',async t=>{
+  const f=await fixture(t);
+  await rewrite(f.file('renders/shot.png'),'image-one',10);await rewrite(f.file('page/index.html'),'<h1>One</h1>',10);
+  await f.op({type:'createItem',boardId:'ideas',item:{id:'shot',title:'Shot',content:{kind:'image',resource:{rootId:'assets',path:'renders/shot.png'}}}});
+  await f.op({type:'createItem',boardId:'ideas',item:{id:'page',title:'Page',content:{kind:'html',resource:{rootId:'assets',path:'page/index.html'}}}});
+  const first=await f.live();
+  await rewrite(f.file('renders/shot.png'),'IMAGE-ONE',10);await rewrite(f.file('page/index.html'),'<h1>Two</h1>',10);
+  const edited=await f.live();
+  assert.notEqual(edited.items.shot.revision,first.items.shot.revision);
+  assert.notEqual(edited.items.page.revision,first.items.page.revision);
+});

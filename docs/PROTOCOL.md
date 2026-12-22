@@ -987,9 +987,10 @@ perform no periodic document scan. Events coalesce for 850 ms; a new subscriber
 is served without waiting for that delay. Snapshots build once per subscribed
 board per flush, every board at once, each sent as soon as it is ready, and
 changes arriving during a build retain a dirty follow-up. Live resource stamps
-read no file contents: a resource is stamped by its file's size, mtime and
-inode, while an HTML or Markdown page, which can load relative siblings, is
-stamped by its directory; one flush stamps each file or folder once. Metadata events refresh all subscribed board channels; resource events may also
+read no file contents: a resource is stamped by its file's size, mtime, ctime
+and inode, while an HTML or Markdown page, by item kind or file extension, can load
+relative siblings and is stamped by its directory. A permission, tag or link change
+moves ctime and counts as a change; one flush stamps each file or folder once. Metadata events refresh all subscribed board channels; resource events may also
 reconcile more than the directly changed board. Filesystem watching is best effort.
 The hub permits at most 128 streams, checks for more than 256 KiB queued output
 before each frame/heartbeat and closes slow clients, and emits 15-second comment

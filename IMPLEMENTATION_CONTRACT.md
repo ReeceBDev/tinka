@@ -440,7 +440,7 @@ instance-owned. Home invalidations and existing board snapshots resync every
 connection, including reconnect/visibility/online return. Healthy 15s heartbeats
 read no files; 850ms event coalescing shares builds per subscribed board, boards
 build concurrently, and a new subscriber skips the coalescing delay. Resource
-stamps are stat-only: the file itself, or an HTML/Markdown page's directory. Limits:
+stamps are stat-only (size, mtime, ctime, inode): the file itself, or an HTML/Markdown page's directory. Limits:
 128 streams; the slow-client guard checks 256KiB queued output before each
 frame/heartbeat, so one snapshot may exceed it until the next check. Metadata
 events refresh all subscribed board channels. fs.watch remains best effort.
