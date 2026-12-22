@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
+import fs, {
   mkdtemp,
   mkdir,
   writeFile,
@@ -10,8 +10,10 @@ import {
   readdir,
   realpath,
 } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
@@ -337,13 +339,17 @@ test("resource resolution reads only the recovered workspace header, not unrelat
   );
 });
 
-test("competing stale lock reclaimers never remove live successor; concurrent updates serialize", async (t) => {
+for (const [left, name, body] of [
+  ["owner record", "owner.json", JSON.stringify({ pid: 2147483647, token: "dead-owner" })],
+  ["owner record without a token", "owner.json", JSON.stringify({ pid: 2147483647 })],
+  ["unfinished owner record", `owner.json.2147483647.${randomUUID()}.tmp`, ""],
+]) test(`competing stale lock reclaimers never remove live successor; concurrent updates serialize (${left})`, async (t) => {
   const { config, root } = await fixture(t);
   await board(config);
   await mkdir(path.join(root, ".mutation-lock"));
   await writeFile(
-    path.join(root, ".mutation-lock", "owner.json"),
-    JSON.stringify({ pid: 2147483647, token: "dead-owner" }),
+    path.join(root, ".mutation-lock", name),
+    body,
   );
   const modulePath = fileURLToPath(
     new URL("../lib/workspace.mjs", import.meta.url),
@@ -370,6 +376,51 @@ test("competing stale lock reclaimers never remove live successor; concurrent up
   const state = await readWorkspace(config);
   assert.equal(state.revision, 9);
   assert.equal(state.items.length, 9);
+});
+
+test("a lock taken while a dead owner's record without a token is being cleared stays with its new holder", async (t) => {
+  const { config, root } = await fixture(t), lock = path.join(root, ".mutation-lock");
+  await board(config);
+  await mkdir(lock);
+  await writeFile(path.join(lock, "owner.json"), JSON.stringify({ pid: 2147483647 }));
+  const make = fs.mkdir;
+  let taken = false, kept;
+  t.after(() => { fs.mkdir = make; syncBuiltinESMExports(); });
+  fs.mkdir = async (target, ...rest) => {
+    if (target === lock && taken && kept === undefined) {
+      // The next try for the lock: the new holder must still have it. Then it lets go.
+      kept = (await readdir(root)).includes(".mutation-lock");
+      await rm(lock, { recursive: true, force: true });
+    }
+    const made = await make(target, ...rest);
+    if (target === path.join(root, ".lock-recovery") && !taken) {
+      // Between the two looks at the owner, someone else takes the lock and has not signed it yet.
+      taken = true;
+      await rm(lock, { recursive: true });
+      await make(lock);
+    }
+    return made;
+  };
+  syncBuiltinESMExports();
+  assert.equal((await readWorkspace(config)).revision, 1);
+  assert.equal(taken, true);
+  assert.equal(kept, true);
+});
+
+test("a lock without an owner record is left alone unless the process that was writing it is gone", async (t) => {
+  const kept = {
+    "still being written": [`owner.json.${process.pid}.${randomUUID()}.tmp`],
+    "names nobody": [],
+    "holds something else too": [`owner.json.2147483647.${randomUUID()}.tmp`, "unknown"],
+  };
+  await Promise.all(Object.entries(kept).map(async ([why, names]) => {
+    const { config, root } = await fixture(t), lock = path.join(root, ".mutation-lock");
+    await board(config);
+    await mkdir(lock);
+    for (const name of names) await writeFile(path.join(lock, name), "");
+    await assert.rejects(() => readWorkspace(config), { status: 409, code: "WORKSPACE_BUSY" }, why);
+    assert.deepEqual((await readdir(lock)).sort(), [...names].sort(), why);
+  }));
 });
 
 test("legacy migration preserves original bytes, custom revision paths, orphan notes and build history", async (t) => {

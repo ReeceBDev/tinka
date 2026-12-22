@@ -18,7 +18,8 @@ and preserves external config without relocation.
 The store has workspace.json plus per-item and per-board JSON and migration
 receipts. Shared reads/writes take a project-local lock; redo journals recover
 interrupted multi-document commits before snapshots are exposed. Locks are reclaimed
-only for provably dead recorded owners. Missing/unverifiable ownership and orphan
+only for provably dead recorded owners, named by owner.json or by its unfinished temporary
+file. Missing/unverifiable ownership and orphan
 recovery guards fail closed with 409; manual recovery requires verifying all
 workspace writers are stopped, preserving/renaming the orphan lock/guard metadata
 and retaining pending.json for redo. No unsafe timeout break or universal power-loss
