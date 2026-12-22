@@ -96,9 +96,9 @@ test('forced check and running refresh never install or suppress a later automat
 });
 
 test('the shipped compatibility file includes 1.11.0 in fromVersions for <= 1.11 bridge while 1.12+ checks schema and runtime without requiring fromVersions', () => {
-  assert.equal(shipped.version, '1.19.0');
+  assert.equal(shipped.version, '1.20.0');
   assert.equal(shipped.migration, 'none');
-  assert(shipped.fromVersions.includes('1.11.0'), '1.11.0 must remain in fromVersions so <= 1.11 updaters validate 1.19.0 cleanly');
+  assert(shipped.fromVersions.includes('1.11.0'), '1.11.0 must remain in fromVersions so <= 1.11 updaters validate 1.20.0 cleanly');
   const from = shipped.fromVersions.at(-1);
   assert.equal(compatibilityError(shipped, {fromVersion: from, toVersion: priorVersion, nodeVersion: '22.0.0', platform: 'linux', allowMajor: true}), null);
   const options = {fromVersion: priorVersion, toVersion: candidateVersion, nodeVersion: '22.0.0', platform: 'linux'};
