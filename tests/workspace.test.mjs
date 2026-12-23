@@ -22,6 +22,7 @@ import {
   getBoardSnapshot,
 } from "../lib/workspace.mjs";
 import { migrateLegacy } from "../lib/migrate.mjs";
+import { withStore } from "../lib/store.mjs";
 import { resolveResource, resourceUrl } from "../lib/resources.mjs";
 
 async function fixture(t) {
@@ -294,6 +295,19 @@ test("interrupted multi-document journal rolls forward before a reader sees data
   assert.ok(!(await readdir(root)).includes("pending.json"));
 });
 
+test("a page's files are served while the workspace lock is held", async (t) => {
+  const { config } = await fixture(t);
+  await operation(config, "updateWorkspace", {
+    patch: { resourceRoots: { project: { path: ".." } } },
+  });
+  await writeFile(path.join(config.boardsRoot, "asset.txt"), "resource bytes");
+  let free;
+  const held = withStore(config, () => new Promise((resolve) => { free = resolve; }));
+  while (!free) await new Promise((resolve) => setTimeout(resolve, 5));
+  try {
+    await Promise.all(Array.from({ length: 300 }, () => resolveResource(config, { rootId: "project", path: "asset.txt" })));
+  } finally { free(); await held; }
+});
 test("resource resolution reads only the recovered workspace header, not unrelated catalog documents", async (t) => {
   const { config, root } = await fixture(t);
   await operation(config, "updateWorkspace", {
@@ -322,13 +336,15 @@ test("resource resolution reads only the recovered workspace header, not unrelat
     path: "asset.txt",
   });
   assert.equal(await readFile(resolved.path, "utf8"), "resource bytes");
+  // A plain read sees the committed state and leaves the journal to the next write.
+  assert.ok((await readdir(root)).includes("pending.json"));
+  await assert.rejects(() => readWorkspace(config), SyntaxError);
   assert.ok(!(await readdir(root)).includes("pending.json"));
   assert.equal(
     JSON.parse(await readFile(path.join(root, "workspace.json"), "utf8"))
       .revision,
     metadata.revision,
   );
-  await assert.rejects(() => readWorkspace(config), SyntaxError);
   await writeFile(
     path.join(root, "workspace.json"),
     JSON.stringify({ ...metadata, schemaVersion: 99 }),
