@@ -2,6 +2,7 @@ import './helpers/offline.mjs';
 import assert from 'node:assert/strict';
 import {test, before, after} from 'node:test';
 import {mkdtemp, realpath, mkdir, readFile, writeFile, rm, cp} from 'node:fs/promises';
+import net from 'node:net';
 import path from 'node:path';
 import os from 'node:os';
 import {createHash} from 'node:crypto';
@@ -178,6 +179,27 @@ test('automatic updates defer running boards and failed downloads are not retrie
   assert.match((await checkForUpdates(f.config, options)).message, /update failed/); assert.equal(downloads, 1);
   await checkForUpdates(f.config, options); assert.equal(downloads, 1);
   await checkForUpdates(f.config, {...options, explicit: true}); assert.equal(downloads, 2);
+});
+
+test('an update refused by a sandbox is not a tried one; a real failed install still is', async t => {
+  const f = await fixture(t); await policy(f, 'auto');
+  const state = () => json(f.context.statePath), listen = net.Server.prototype.listen;
+  t.after(() => { net.Server.prototype.listen = listen; });
+  const sandbox = refused => { net.Server.prototype.listen = refused ? function () { queueMicrotask(() => this.emit('error', Object.assign(new Error('listen EPERM'), {code: 'EPERM'}))); return this; } : listen; };
+  const offline = async () => { throw new Error('fetch failed'); };
+  const options = {context: f.context, fetchLatest: async () => latest(), downloadRelease: source};
+  sandbox(true);
+  assert.match((await checkForUpdates(f.config, options)).message, /is still in place.*outside the sandbox/);
+  assert.match((await checkForUpdates(f.config, {...options, downloadRelease: offline})).message, /update failed/);
+  await checkForUpdates(f.config, {...options, install: async () => { throw Object.assign(new Error('stop refused'), {outside: true}); }});
+  assert.equal((await state()).attemptedVersion, undefined); assert.equal((await state()).installError, undefined);
+  // Outside, the next start tries by itself. That real failure counts, and a later refusal keeps it.
+  sandbox(false); let installs = 0;
+  const failing = {...options, install: async () => { installs++; throw new Error('real failure'); }};
+  await checkForUpdates(f.config, failing); await checkForUpdates(f.config, failing); assert.equal(installs, 1);
+  sandbox(true); await checkForUpdates(f.config, {...options, explicit: true}); sandbox(false);
+  await checkForUpdates(f.config, failing); assert.equal(installs, 1);
+  assert.equal((await state()).attemptedVersion, candidateVersion); assert.equal((await state()).installError, 'real failure');
 });
 
 test('automatic install honors an explicit snooze; update now overrides it', async t => {

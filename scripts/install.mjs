@@ -64,7 +64,7 @@ export const sandboxed = () => sandbox ||= (async () => {
   try { await execFileAsync('ps', ['-p', String(process.pid), '-o', 'command='], { timeout: 3000 }); return false; }
   catch (error) { return ['EPERM', 'EACCES', 126].includes(error.code); }
 })();
-function localServerRefused() {
+export function localServerRefused() {
   return new Promise(resolve => {
     const probe = createServer();
     probe.once('error', error => resolve(['EPERM', 'EACCES'].includes(error.code)));
