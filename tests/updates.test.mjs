@@ -407,6 +407,7 @@ test('dead .pid.json cleanup, foreground serve stop, SSE updating broadcast, and
   await exec(node, [cli, 'tools', 'call', 'feedback.comment', '--config', f.config.configPath, '--json', JSON.stringify({boardId: 'swap-board', author: {id: 'matt', label: 'Matt', kind: 'human'}, body: 'Delivered after swap', to: {kind: 'agent'}, status: 'sent'})]);
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('inbox --watch did not exit on post-swap comment')), 6000);
+    if (watcher.exitCode !== null) { clearTimeout(timer); return watcher.exitCode === 0 ? resolve() : reject(new Error(`inbox --watch exit ${watcher.exitCode}`)); }
     watcher.once('exit', code => { clearTimeout(timer); code === 0 ? resolve() : reject(new Error(`inbox --watch exit ${code}`)); });
   });
   assert.match(watchOutput, /Delivered after swap/);
