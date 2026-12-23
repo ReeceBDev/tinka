@@ -33,6 +33,11 @@ test('link finds anything on a board by file, version, title, ID or older link',
   const f=await fixture(t),own=`[Entrance \\[A\\]](${f.sign.link})`;
   for(const target of [f.work('sign-v01.html'),f.work('sign-v02.html'),'entrance [a]','entrance','sign','sign-v01.html',f.sign.result.placementIds[0],f.sign.link])assert.equal(await f.link(target),own,target);
   assert.equal(await f.link('Old signs'),`[Old signs](${f.url}boards/inside/)`);
+  // A file in a folder named like a board is still that file.
+  await mkdir(path.join(f.root,'my work/boards/inside'),{recursive:true});await writeFile(f.work('boards/inside/plan.html'),'x');
+  const plan=await f.call('item.create',{boardId:'signs',item:{title:'Plan',content:{kind:'html',resource:{rootId:'work',path:'boards/inside/plan.html'}}}});
+  assert.equal(await f.link(f.work('boards/inside/plan.html')),`[Plan](${plan.link})`);
+  for(const target of [`${f.url}boards/inside/`,'/boards/inside/'])assert.equal(await f.link(target),`[Old signs](${f.url}boards/inside/)`);
   await assert.rejects(f.link(path.join(f.root,'alone.png')),/^Error: Not on a board\. Add it/);
   await assert.rejects(f.link(f.work('shots/phone.png')),error=>error.message.startsWith('Not on a board itself.')&&error.message.endsWith(own));
   const mixed=await f.link('sign','nothing like it');

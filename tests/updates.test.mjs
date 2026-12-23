@@ -429,10 +429,11 @@ test('every install and portable start keeps AGENTS.md and TINKA.md blocks curre
   await policy(f, 'notify');
   await writeFile(agents, `# Rules\n\n${unmarked}\n`);
   const first = (await exec(node, [cli, 'start', '--config', configPath])).stdout;
-  assert.match(first, /Updated the Tinka section in AGENTS\.md\.\nTinka \/ Fixture started/);
+  // The update's own restart did not use up the CLAUDE.md notice: this start is the first one anybody sees.
+  assert.match(first, /Updated the Tinka section in AGENTS\.md\.\nClaude Code can't see .*\nTinka \/ Fixture started/);
   assert.equal(await readFile(agents, 'utf8'), `# Rules\n\n${block}\n`);
   const second = (await exec(node, [cli, 'start', '--config', configPath])).stdout;
-  assert.doesNotMatch(second, /Tinka section|Warning/);
+  assert.doesNotMatch(second, /Tinka section|Warning|Claude Code/);
   assert.equal(await readFile(agents, 'utf8'), `# Rules\n\n${block}\n`);
   await exec(node, [cli, 'stop', '--config', configPath]);
   await rm(agents); await mkdir(agents);
