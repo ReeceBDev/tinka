@@ -305,7 +305,8 @@ the right end of the title row whatever the title, goes to the next Tinka you se
 board: area by area (regions, containers and groups), top to bottom and left to right,
 and row by row inside each. An order set on purpose (Inspector → **Comparison order**,
 or an agent's `reviewOrder`) is followed instead, with Tinkas added later at its end.
-In Grid, stepping goes to the next card in the Grid.
+In Grid, stepping follows the Grid's Board order, also while you sort it by Name or
+Last changed.
 Reserved, building and board-only Tinkas are skipped; the count opens the same list,
 and **↓ Board · N** goes down into the Tinka's own board. Keys: ⌥← / ⌥→ on a Mac or
 Ctrl+← / Ctrl+→ on Windows and Linux step, also while Tinka's own local content has
