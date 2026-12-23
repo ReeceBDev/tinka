@@ -43,7 +43,7 @@ try{
   }};
  };
  const deco=id=>page.locator(`[data-decoration="${id}"]`);
- // The title Matt dragged: a text decoration.
+ // The title a person dragged: a text decoration.
  let u=await undoRedo('Text title',s=>s.d[title]);await drag(deco(title));await u.after();
  u=await undoRedo('Shape',s=>s.d[sticky]);await drag(deco(sticky));await u.after();
  u=await undoRedo('Arrow',s=>s.d[arrow]);await page.keyboard.press('Escape');

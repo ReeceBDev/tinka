@@ -240,7 +240,7 @@ Keep comparison notes concise and link to the exact placement.`;
     await pureCustom.init();
     assert.equal(await pureCustom.read('TINKA.md'),pureResult);
 
-    // Mixed-custom (tinka_dev style) strips ONLY verbatim historical stock sections and preserves 100% of custom sections.
+    // Mixed-custom strips ONLY verbatim historical stock sections and preserves 100% of custom sections.
     const mixedResult=await mixedCustom.read('TINKA.md');
     assert.equal(mixedResult,`${customHeader}\n\n${customMiddle}\n\n${GUIDE_BLOCK}\n\n${customFooter}\n`);
     assert.doesNotMatch(mixedResult,/pinned|--version X\.Y\.Z/i);

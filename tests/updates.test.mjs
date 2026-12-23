@@ -426,7 +426,7 @@ test('dead .pid.json cleanup, foreground serve stop, SSE updating broadcast, and
 
   let watchOutput = '';
   watcher.stdout.on('data', chunk => { watchOutput += chunk.toString('utf8'); });
-  await exec(node, [cli, 'tools', 'call', 'feedback.comment', '--config', f.config.configPath, '--json', JSON.stringify({boardId: 'swap-board', author: {id: 'matt', label: 'Matt', kind: 'human'}, body: 'Delivered after swap', to: {kind: 'agent'}, status: 'sent'})]);
+  await exec(node, [cli, 'tools', 'call', 'feedback.comment', '--config', f.config.configPath, '--json', JSON.stringify({boardId: 'swap-board', author: {id: 'sam', label: 'Sam', kind: 'human'}, body: 'Delivered after swap', to: {kind: 'agent'}, status: 'sent'})]);
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('inbox --watch did not exit on post-swap comment')), 6000);
     if (watcher.exitCode !== null) { clearTimeout(timer); return watcher.exitCode === 0 ? resolve() : reject(new Error(`inbox --watch exit ${watcher.exitCode}`)); }
