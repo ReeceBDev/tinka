@@ -58,8 +58,8 @@ printed URL, and the chosen port was saved for next time. Share links using that
 new URL. A fixed-port collision fails instead; report it for a deliberate config
 choice. Do not kill, adopt or reconfigure another instance to resolve a collision.
 
-If start says it ran inside a sandbox, or that a sandbox refused something, do not
-share the address yet. Run the command it names outside the sandbox: ask for
+If a Tinka command says it ran inside a sandbox, or that a sandbox refused something,
+do not share an address yet. Run the command it names outside the sandbox: ask for
 permission, or ask the person to run it in their own terminal. Never answer with a
 foreground `serve` in the sandbox; it stops when your command or turn ends.
 A later start outside the sandbox takes over a server that a sandbox started, normally

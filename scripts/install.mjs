@@ -2,6 +2,7 @@
 // tinka:managed-setup
 import { createHash, randomUUID, randomInt } from 'node:crypto';
 import { execFile } from 'node:child_process';
+import { createServer } from 'node:net';
 import { inflateRawSync } from 'node:zlib';
 import { readFile, realpath, lstat, mkdir, rename, rm, writeFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -53,6 +54,35 @@ async function exists(candidate) {
   try { return await lstat(candidate); }
   catch (error) { if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null; throw error; }
 }
+// Agent sandboxes on macOS (Codex, for one) refuse `ps`. They may also refuse a local
+// server, refuse signals to other programs, and stop what they started. A slow or
+// missing `ps` is no sandbox.
+let sandbox;
+export const sandboxed = () => sandbox ||= (async () => {
+  if (process.env.CODEX_SANDBOX) return true;
+  // A refused spawn throws at once (EPERM) instead of rejecting, so await inside try.
+  try { await execFileAsync('ps', ['-p', String(process.pid), '-o', 'command='], { timeout: 3000 }); return false; }
+  catch (error) { return ['EPERM', 'EACCES', 126].includes(error.code); }
+})();
+function localServerRefused() {
+  return new Promise(resolve => {
+    const probe = createServer();
+    probe.once('error', error => resolve(['EPERM', 'EACCES'].includes(error.code)));
+    probe.listen(0, '127.0.0.1', () => probe.close(() => resolve(false)));
+  });
+}
+// Commands to paste into another terminal, whose PATH may lack this Node.
+const quote = value => `'${value.replaceAll("'", "'\\''")}'`;
+const word = value => /^[\w@%+=:,./-]+$/.test(value) ? value : quote(value);
+export function appCommand(app, configPath, action = 'start') {
+  const folder = path.dirname(app);
+  if (path.basename(app) === 'app' && path.basename(folder) === 'tinka' && configPath === path.join(folder, 'local/config.json')) return `cd ${quote(path.dirname(folder))} && ${quote(process.execPath)} tinka/app/cli.mjs ${action} --config tinka/local/config.json`;
+  return `${quote(process.execPath)} ${quote(path.join(app, 'cli.mjs'))} ${action} --config ${quote(configPath)}`;
+}
+export const thisCommand = () => `cd ${quote(process.cwd())} && ${[quote(process.execPath), ...process.argv.slice(1).map(word)].join(' ')}`;
+// One command, two ways out: the agent's own permission request, else the person.
+const OUTSIDE = 'Run this outside the sandbox:';
+export const outside = command => `${OUTSIDE} ask for permission to do so, or, if you cannot, ask the person to run it in their own terminal:\n${command}`;
 // Shared only by cooperating start/install commands for this app copy. No registry.
 function processAlive(pid) {
   if (!Number.isSafeInteger(pid) || pid < 1) return false;
@@ -249,7 +279,7 @@ async function extract(entries, stage) {
 
 async function runCli(cli, command, config, token) {
   try { await execFileAsync(process.execPath, [cli, command, '--config', config], { timeout: 15000, env: { ...process.env, TINKA_OPERATION_TOKEN: token, TINKA_SKIP_UPDATE: '1' } }); }
-  catch (error) { throw new Error(`Managed ${command} failed: ${error.stderr?.trim() || error.message}`); }
+  catch (error) { throw Object.assign(new Error(`Managed ${command} failed: ${error.stderr?.trim() || error.message}`), { managed: command }); }
 }
 
 async function preflightStage(stage, entries) {
@@ -384,7 +414,9 @@ async function installArchiveLocked({ zipBytes, checksumText, zipName, installDi
   let movedOld = false;
   let movedNew = false;
   let newRunning = false;
+  let unstarted = false;
   let service;
+  const kept = () => `Tinka was not updated; Tinka ${displayVersion(installed.version)} is still in place.`;
   try {
     await extract(entries, stage);
     const manifest = JSON.parse(await readFile(path.join(stage, 'package.json'), 'utf8'));
@@ -402,6 +434,10 @@ async function installArchiveLocked({ zipBytes, checksumText, zipName, installDi
     await writeFile(path.join(stage, 'INSTALLATION.json'), `${JSON.stringify({ version: manifest.version, archive: zipName, sha256: createHash('sha256').update(zipBytes).digest('hex'), installedAt: new Date().toISOString(), files }, null, 2)}\n`, { flag: 'wx' });
     // Verify the staged app boots cleanly before touching any live server.
     await preflightStage(stage, entries);
+    // Without a local server the new app cannot be checked. A first install stands,
+    // unstarted, since it replaces nothing; an update leaves the working app alone.
+    unstarted = !!external && await localServerRefused();
+    if (unstarted && current) throw Object.assign(new Error(`${kept()} This sandbox does not allow the local server that checks an update. ${outside(thisCommand())}`), { outside: true });
     if (external) {
       const pidFile = `${external.configPath}.pid.json`;
       if (await exists(pidFile)) {
@@ -419,10 +455,12 @@ async function installArchiveLocked({ zipBytes, checksumText, zipName, installDi
     if (current) { await rename(installDir, backup); movedOld = true; }
     await rename(stage, installDir); movedNew = true;
     if (external) {
-      await runCli(path.join(installDir, 'cli.mjs'), 'start', external.configPath, lockToken);
-      newRunning = true;
-      service = await verifyInstalledHealth(installDir, external.configPath, manifest.version);
-      if (!wasRunning) { await runCli(path.join(installDir, 'cli.mjs'), 'stop', external.configPath, lockToken); newRunning = false; await atomicText(external.configPath, configBefore); }
+      if (!unstarted) {
+        await runCli(path.join(installDir, 'cli.mjs'), 'start', external.configPath, lockToken);
+        newRunning = true;
+        service = await verifyInstalledHealth(installDir, external.configPath, manifest.version);
+      }
+      if (!wasRunning && !unstarted) { await runCli(path.join(installDir, 'cli.mjs'), 'stop', external.configPath, lockToken); newRunning = false; await atomicText(external.configPath, configBefore); }
       const projectRoot = await portableRootFor(installDir, external);
       if (projectRoot) {
         try {
@@ -431,7 +469,7 @@ async function installArchiveLocked({ zipBytes, checksumText, zipName, installDi
         } catch { /* Refresh warnings never fail a healthy app installation. */ }
       }
     }
-    return { version: manifest.version, installDir, backup, restarted: wasRunning, configPath: external?.configPath || null, ...(wasRunning ? { service } : {}) };
+    return { version: manifest.version, installDir, backup, restarted: wasRunning, configPath: external?.configPath || null, ...(wasRunning ? { service } : {}), ...(unstarted ? { unstarted } : {}) };
   } catch (error) {
     const failures = [error.message];
     if (movedNew) {
@@ -450,7 +488,13 @@ async function installArchiveLocked({ zipBytes, checksumText, zipName, installDi
       try { await runCli(path.join(installDir, 'cli.mjs'), 'start', external.configPath, lockToken); }
       catch (restartError) { failures.push(`Old app restart failed: ${restartError.message}`); }
     }
-    throw new Error(failures.join(' '));
+    // The app's own advice names an app that is no longer there; say what is, instead.
+    if (error.managed && failures.length === 1 && await sandboxed()) {
+      const [reason, advice] = error.message.split(OUTSIDE);
+      const again = error.managed === 'stop' || advice;
+      throw Object.assign(new Error(`${installed ? kept() : 'Tinka was not installed.'} ${reason.trim()}${again ? ` ${outside(thisCommand())}` : ''}`), { outside: !!again });
+    }
+    throw Object.assign(new Error(failures.join(' ')), { outside: !!error.outside });
   } finally {
     await rm(stage, { recursive: true, force: true });
   }
@@ -703,7 +747,7 @@ export async function main(args = process.argv.slice(2)) {
   const result = await installArchive({ ...source, installDir, configPath });
   let prepared = '';
   if (project) prepared = `\n${await runProjectInit(result.installDir, project, options)}`;
-  return `Installed Tinka ${displayVersion(result.version)} at ${result.installDir}.${result.backup ? ` Backup: ${result.backup}.` : ''}${result.restarted ? ` Managed service restarted on ${result.service.url}${result.service.portChange ? ` (old port ${result.service.portChange.from} was in use; new port ${result.service.portChange.to} saved; no other process was changed)` : ''}.` : ''}${prepared}`;
+  return `Installed Tinka ${displayVersion(result.version)} at ${result.installDir}.${result.backup ? ` Backup: ${result.backup}.` : ''}${result.restarted ? ` Managed service restarted on ${result.service.url}${result.service.portChange ? ` (old port ${result.service.portChange.from} was in use; new port ${result.service.portChange.to} saved; no other process was changed)` : ''}.` : ''}${prepared}${result.unstarted ? `\nTinka is installed but not running: this sandbox does not allow a local server. ${outside(appCommand(result.installDir, result.configPath))}` : ''}`;
 }
 
 if (process.argv[1] && await realpath(path.resolve(process.argv[1])).catch(() => null) === fileURLToPath(import.meta.url)) {

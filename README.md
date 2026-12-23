@@ -797,6 +797,10 @@ Git churn). Once pending saves flush and the swapped server answers, the **initi
 reloads automatically** preserving canvas zoom, pan, round, and open item, while *other*
 open tabs or background CLI updates show the passive `"Tinka X.Y updated · Refresh"` prompt.
 
+In a sandbox that allows no local server, the new app cannot be checked. A first
+install is kept but not started, and an update changes nothing. Either way the output
+ends with one command to run outside the sandbox.
+
 `TINKA_UPDATE_FEED=/absolute/folder` makes the updater read releases from a local folder
 of `scripts/package.mjs` outputs instead of GitHub, for offline mirrors and tests; every
 other check still applies. Keep one installed app copy per project when projects need

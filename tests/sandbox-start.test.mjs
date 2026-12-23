@@ -13,7 +13,7 @@ import {main} from '../cli.mjs';
 import {loadConfig} from '../lib/config.mjs';
 import {processOwnership,readRuntime,runtimePaths,stopManaged,terminalCommand} from '../lib/runtime.mjs';
 import {buildRelease} from '../scripts/package.mjs';
-import {installArchive} from '../scripts/install.mjs';
+import {installArchive,main as install} from '../scripts/install.mjs';
 
 // Agent sandboxes on macOS refuse `ps`. This whole file runs that way: a `ps` that
 // cannot run comes first on PATH. `allowed` is the environment with the real one.
@@ -28,6 +28,11 @@ const run=(command,config,{env=process.env,entry=cli}={})=>exec(process.execPath
 const health=(url,query='')=>fetch(`${url}api/health${query}`).then(reply=>reply.json());
 const alive=pid=>{try{process.kill(pid,0);return true;}catch{return false;}};
 const started=[];
+// Runs the last line of a message, the command it gives, in a shell with no Node on PATH.
+const runAdvice=text=>exec('/bin/sh',['-c',text.trim().split('\n').at(-1)],{env:{...allowed,PATH:'/usr/bin:/bin'}});
+const refuse=path.join(root,'refuse-listen.mjs');
+await writeFile(refuse,"import net from 'node:net';net.Server.prototype.listen=function(port,host){queueMicrotask(()=>this.emit('error',Object.assign(new Error(`listen EPERM: operation not permitted ${host}:${port}`),{code:'EPERM'})));return this;};\n");
+const unlistened={...process.env,NODE_OPTIONS:`--import=${refuse}`};
 after(async()=>{for(const [config,entry] of started)await run('stop',config,{entry,env:allowed}).catch(()=>{});await rm(root,{recursive:true,force:true});});
 async function project(name,entry){
   const config=path.join(root,name,'config.json');
@@ -56,6 +61,15 @@ test('start, return, stop and restart work where ps is refused, and start says h
   assert.equal(alive(record.pid),false);assert.equal(await readRuntime(config),null);
   await run('start',file);
   assert.equal((await readRuntime(await loadConfig(file))).url,record.url);
+});
+
+test('a ps refused at once, as macOS sandboxes do it, counts as a sandbox and never stops start',async()=>{
+  const file=await project('spawned'),refusePs=path.join(root,'refuse-ps.mjs');
+  await writeFile(refusePs,"import {ChildProcess} from 'node:child_process';const spawn=ChildProcess.prototype.spawn;ChildProcess.prototype.spawn=function(options){if(options.file==='ps')throw Object.assign(new Error('spawn EPERM'),{code:'EPERM'});return spawn.call(this,options);};\n");
+  const env={...allowed,NODE_OPTIONS:`--import=${refusePs}`};
+  assert.match((await run('start',file,{env})).stdout,/started on .*\nDo not share this address yet/);
+  assert.match((await run('start',file,{env})).stdout,/already running on/);
+  assert.match((await run('stop',file,{env})).stdout,/Tinka stopped/);
 });
 
 test('a start outside the sandbox takes over at the same address, and the sandbox then reuses it quietly',async()=>{
@@ -110,9 +124,7 @@ test('health proves the owner only to a challenge and never shows the token',asy
 
 test('where a sandbox refuses the listening address, start says nothing is running and prints no address',async()=>{
   const file=await project('unlisted'),config=await loadConfig(file);
-  const refuse=path.join(root,'refuse-listen.mjs');
-  await writeFile(refuse,"import net from 'node:net';net.Server.prototype.listen=function(port,host){queueMicrotask(()=>this.emit('error',Object.assign(new Error(`listen EPERM: operation not permitted ${host}:${port}`),{code:'EPERM'})));return this;};\n");
-  await assert.rejects(run('start',file,{env:{...process.env,NODE_OPTIONS:`--import=${refuse}`}}),error=>{
+  await assert.rejects(run('start',file,{env:unlistened}),error=>{
     assert.match(error.stderr,/^Tinka is not running: this sandbox does not allow a local server\. Boards already made are safe/);
     assert(error.stderr.indexOf('ask for permission')<error.stderr.indexOf('own terminal'));
     assert(error.stderr.trim().endsWith(terminalCommand(config)));assert.doesNotMatch(error.stderr,/127\.0\.0\.1|https?:/);
@@ -133,4 +145,53 @@ test('replacing the app restarts the running board where ps is refused',async()=
   const now=await readRuntime(await loadConfig(file));
   assert.equal(result.restarted,true);assert.equal(alive(before.pid),false);assert.notEqual(now.pid,before.pid);assert.equal(now.url,before.url);
   assert.equal((await health(now.url)).projectLabel,'updated');
+});
+
+test('without a local server a first install stands and one command starts it; an update leaves the working app alone',async()=>{
+  const release=await buildRelease({outDir:path.join(root,'release-refused')}),project=path.join(root,'it\'s new'),installer=path.join(app,'scripts/install.mjs');
+  await mkdir(project);
+  const args=['--project',project,'--zip',release.appZip,'--checksum',release.appChecksum],entry=path.join(project,'tinka/app/cli.mjs'),file=path.join(project,'tinka/local/config.json');
+  const first=await exec(process.execPath,[installer,...args],{env:unlistened});
+  started.push([file,entry]);
+  assert.match(first.stdout,/^Installed Tinka /);assert.match(first.stdout,/Tinka is installed but not running: this sandbox does not allow a local server\. Run this outside the sandbox: ask for permission/);
+  assert.match((await runAdvice(first.stdout)).stdout,/started on http/);
+  const config=await loadConfig(file),running=await readRuntime(config),receipt=await readFile(path.join(project,'tinka/app/INSTALLATION.json'),'utf8');
+  // Running or stopped, the installed app is not touched, and the same install works outside.
+  const refused=error=>{
+    assert.match(error.stderr,/^Tinka was not updated; Tinka [\d.]+ is still in place\. This sandbox does not allow the local server that checks an update\. Run this outside/);
+    return true;
+  };
+  await assert.rejects(exec(process.execPath,[installer,...args],{env:unlistened}),refused);
+  assert(alive(running.pid));assert.equal(await readFile(path.join(project,'tinka/app/INSTALLATION.json'),'utf8'),receipt);
+  await run('stop',file,{entry,env:allowed});
+  let advice;await assert.rejects(exec(process.execPath,[installer,...args],{env:unlistened}),error=>{advice=error.stderr;return refused(error);});
+  assert.equal(await readFile(path.join(project,'tinka/app/INSTALLATION.json'),'utf8'),receipt);
+  assert.match((await runAdvice(advice)).stdout,/^Installed Tinka .*Backup:/);
+});
+
+test('an update that may not stop the running Tinka says the version before is in place and how to repeat it',async()=>{
+  const release=await buildRelease({outDir:path.join(root,'release-stop')}),project=path.join(root,'held');
+  await mkdir(project);
+  const args=['--project',project,'--zip',release.appZip,'--checksum',release.appChecksum],file=path.join(project,'tinka/local/config.json'),entry=path.join(project,'tinka/app/cli.mjs');
+  await install(args);started.push([file,entry]);await run('start',file,{entry});
+  const record=await readRuntime(await loadConfig(file)),hold=path.join(root,'refuse-signal.mjs');
+  await writeFile(hold,"const kill=process.kill;process.kill=(pid,signal)=>{if(signal==='SIGTERM')throw Object.assign(new Error('kill EPERM'),{code:'EPERM'});return kill.call(process,pid,signal);};\n");
+  await assert.rejects(exec(process.execPath,[path.join(app,'scripts/install.mjs'),...args],{env:{...process.env,NODE_OPTIONS:`--import=${hold}`}}),error=>{
+    assert.match(error.stderr,/^Tinka was not updated; Tinka [\d.]+ is still in place\. Managed stop failed: This Tinka/);
+    assert.equal(error.stderr.match(/Run this outside/g).length,1);assert.match(error.stderr.trim().split('\n').at(-1),/scripts\/install\.mjs' ?|scripts\/install\.mjs /);
+    return true;
+  });
+  assert(alive(record.pid));assert.equal((await health(record.url)).projectLabel,'held');
+});
+
+test('a command that needs the running Tinka asks to be run again itself outside the sandbox',async()=>{
+  const file=await project('linked');
+  const created=JSON.parse((await exec(process.execPath,[cli,'tools','call','board.create','--config',file,'--json',JSON.stringify({id:'plan',title:'Plan'})])).stdout);
+  assert.equal(created.linkPath,'/boards/plan/');
+  await run('start',file,{env:allowed});
+  // As with the network refused: ps cannot look and the server cannot be asked.
+  const mute=path.join(root,'refuse-fetch.mjs');await writeFile(mute,"globalThis.fetch=async()=>{throw new TypeError('fetch failed');};\n");
+  let advice;
+  await assert.rejects(exec(process.execPath,[cli,'link','plan','--config',file],{env:{...process.env,NODE_OPTIONS:`--import=${mute}`}}),error=>{advice=error.stderr;assert.doesNotMatch(advice,/ start --config/);return true;});
+  assert.match((await runAdvice(advice)).stdout,/\/boards\/plan\//);
 });
