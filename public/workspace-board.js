@@ -1,3 +1,5 @@
+import {setViewScale} from "./view-scale.js";
+import {DrawnCards} from "./drawn-cards.js";
 import {swapFetch} from "./update-hold.js";
 import {SelectionActionsMenu,MORE_SELECTION_ICON} from "./selection-actions.js";
 import {ARRANGE_ICON,arrangePositions,arrangeMenuMarkup,arrangeMenuKeys} from "./arrange.js";
@@ -176,6 +178,10 @@ export class WorkspaceBoard {
     this.savePromise = null;
     this.surface = "content";
     this.activeDecoration = null;
+    // What the canvas draws, and which pages run.
+    this.drawnCards = new DrawnCards({ world:$("world"),
+      pinned:id => this.documentEditing?.placementId === id || !!this.pointerGesture && (this.selection.has(id) || this.decorationSelection.has(id)),
+      ask:async input => { const response = await fetch(`/api/boards/${encodeURIComponent(this.snapshot.id)}/pictures`, {method:"POST", headers:{"Content-Type":"application/json","x-tinka-workspace":this.config.workspaceId}, body:JSON.stringify({...input, versions:Object.fromEntries(this.selectedFileVersions)})}); if (!response.ok) throw new Error(`No pictures (${response.status}).`); return response.json(); } });
   }
   adapt(snapshot = this.snapshot) {
     this.snapshot = snapshot;
@@ -776,7 +782,7 @@ export class WorkspaceBoard {
     if (refresh) this.agePlan = planAges(this.ageEntries, undefined, this.wholeBoard());
     else if (this.ageZoom === zoom) return;
     this.ageZoom = zoom;
-    $("viewport").style.setProperty("--age-scale", String(Math.max(1, 1 / zoom)));
+    setViewScale("--age-scale", Math.max(1, 1 / zoom));
     const { tags, uniform, summary } = this.agePlan, byId = new Map(this.ageEntries.map(entry => [entry.id, entry]));
     const layOut = fold => {
       const placements = this.renderedPlacements().map(p => (!grid && this.whiteboard?.renderedPlacement(p)) || p);
@@ -1648,6 +1654,7 @@ export class WorkspaceBoard {
   build(concepts, versionCard = null) {
     if (!versionCard) this.whiteboard?.reconcileSelection();
     const world = $("world");
+    this.drawnCards.active = this.mode === "canvas" && !this.hooks.viewOnly;
     if (this.mode === "canvas" && !versionCard) {
       this.whiteboard?.refreshAutoFit();
       const overrides = this.whiteboard?.effectiveOverrides();
@@ -1671,7 +1678,7 @@ export class WorkspaceBoard {
     // Cards and drawn elements paint in the board's one shared stacking order.
     const stackRank = this.mode === "canvas" ? stackRanks(this.snapshot, {fresh:true}) : null;
     const previews = new Map((versionCard ? [versionCard] : [...world.querySelectorAll("[data-placement]")]).map(card =>
-      [card.dataset.placement, { frame: card.querySelector(".workspace-live-preview iframe"), image: card.querySelector(".workspace-card-preview img"), pdf:card.querySelector(".workspace-pdf-preview") }]));
+      [card.dataset.placement, { frame: card.querySelector(".workspace-live-preview iframe"), picture: card.querySelector(".workspace-page-picture"), image: card.querySelector(".workspace-card-preview > img:not(.workspace-page-picture)"), pdf:card.querySelector(".workspace-pdf-preview") }]));
     const renderCard = (c) => {
       const item = c.graphItem,
         p = c.placement,
@@ -1697,10 +1704,14 @@ export class WorkspaceBoard {
         ? `/app/media.html?${new URLSearchParams({kind:"markdown",root:item.content.resource.rootId,path:item.content.resource.path,name:item.title,item:item.id,chrome:"none",mode:panel?"panel":"card"})}` : null;
       if (documentPreview) { const stamp=new URL(this.hooks.preview(c),location.href).searchParams.get("v"); if(stamp) documentPreview += `&v=${encodeURIComponent(stamp)}`; }
       const preview = previous?.frame?.dataset.previewSource === previewSource
-        ? previous.frame.getAttribute("src") : documentPreview || this.hooks.preview(c, version);
+        ? previous.frame.getAttribute("src") : previous?.picture?.dataset.previewSource === previewSource
+        ? previous.picture.dataset.page : documentPreview || this.hooks.preview(c, version);
+      if (live && !documentContent) this.drawnCards.show(p.id, previewSource, version?.id);
+      const picture = live && !documentContent ? this.drawnCards.page(p.id, version?.id) : null;
       const imageSource = JSON.stringify([item.id, img || url]);
+      if (img || url && item.content.kind === "image") this.drawnCards.show(p.id, imageSource, img || url);
       const image = previous?.image?.dataset.previewSource === imageSource
-        ? previous.image.getAttribute("src") : img || url;
+        ? previous.image.dataset.full : img || url;
       const pdf = !img && item.content?.kind === "pdf" ? resourceURL(item.content.resource) : null;
       const pdfSource = JSON.stringify([item.id,pdf]);
       const pdfURL = previous?.pdf?.dataset.previewSource === pdfSource ? previous.pdf.getAttribute("src") : pdf && pdfPreviewURL(pdf);
@@ -1723,10 +1734,12 @@ export class WorkspaceBoard {
       const footer = `<footer class="workspace-item-footer workspace-panel-caption">${p.presentation?.featuredFrom ? `<div class="workspace-feature-caption">${panel ? titleButton : ''}${sourceLine}</div>` : panel ? titleButton : placeMeta || '<span class="workspace-item-spacer" aria-hidden="true"></span>'}${ticker}${badges}${this.mode === "canvas" ? `<button type="button" class="workspace-resize" data-resize="${esc(p.id)}" aria-label="Resize ${esc(item.title)}" title="Drag to resize, or focus and use arrow keys" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown">◢</button>` : ""}</footer>`;
       const more = `<button type="button" class="workspace-tile-more" data-item-controls="${esc(p.id)}" data-controls-focus="menu" aria-label="Actions for ${esc(item.title)}" aria-haspopup="menu" aria-expanded="${this.tileMenuPlacement === p.id}" title="Item actions"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/></svg>${review.note ? '<span class="workspace-note-dot" aria-hidden="true"></span>' : ""}</button>`;
       const toolbar = `<div class="workspace-tile-toolbar" role="toolbar" aria-label="Actions for ${esc(item.title)}"><button type="button" class="workspace-tool-open" ${unavailable ? "disabled" : ""} data-open="${esc(c.key)}" aria-label="${placeOnly ? "Open board" : "Open"} ${esc(item.title)}">${placeOnly ? "Open board" : "Open"}</button>${this.editableDocument(item) ? `<button type="button" class="workspace-tool-open workspace-tool-edit" data-edit-document-item="${esc(item.id)}" aria-label="Edit ${esc(item.title)}" title="Edit document (E)">Edit</button>` : ""}<button type="button" data-item-feedback="${esc(item.id)}" aria-label="Comments on ${esc(item.title)}" title="Comments"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3v-3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/><path d="M7 9h10M7 13h7"/></svg></button><button type="button" class="workspace-vote-trigger" data-item-vote="${esc(item.id)}"${this.feedback?.showsVote?.(item.id) === false ? " hidden" : ""} data-vote-value="${esc(voteState.mine || "")}" aria-haspopup="dialog" aria-pressed="${!!voteState.mine}" aria-label="Vote on ${esc(item.title)}${voteState.mine ? `. Your vote: ${esc(choice)}` : ""}" title="${voteState.mine ? `Your vote: ${esc(choice)}` : "Vote"}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10H3v10h18V10h-2M3 14h18M8 3h8v9H8z"/><path d="m10 7 2 2 3-3"/></svg><span data-vote-summary>${esc(choice)}</span></button><button type="button" class="shortlist" data-star="${esc(c.key)}" aria-label="Favorite ${esc(item.title)}" aria-pressed="${!!review.star}" title="Favorite"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.3.9-4.6 4.4 1.1 6.3-5.6-3-5.6 3 1.1-6.3L3 9.6l6.2-.9Z"/></svg></button></div>`;
+      const pagePicture = () => `<img class="workspace-page-picture" src="${esc(picture.src)}" data-page="${esc(preview)}" data-preview-source="${esc(previewSource)}" data-title="${esc(item.title)} ${panel ? "design" : "live"} preview" alt="${esc(item.title)} preview" decoding="sync">`;
       const visual = unavailable
         ? `<div class="workspace-build-placeholder"><strong>${item.build.state === "building" ? "In progress" : "Reserved"}</strong><span>${esc(item.build.message || "The preview will appear when this work is ready for review.")}</span></div>`
-        : live ? `<iframe ${excerpt ? 'class="workspace-document-excerpt"' : ""} src="${esc(preview)}" data-preview-source="${esc(previewSource)}" title="${esc(item.title)} ${panel ? "design" : "live"} preview" tabindex="-1" loading="lazy" inert></iframe>`
-        : img || (url && item.content.kind === "image") ? `<img src="${esc(image)}" data-preview-source="${esc(imageSource)}" referrerpolicy="no-referrer" alt="${esc(item.title)} preview" loading="lazy" decoding="async">`
+        : picture && !picture.live ? pagePicture()
+        : live ? `${picture ? pagePicture() : ""}<iframe ${excerpt ? 'class="workspace-document-excerpt"' : ""} src="${esc(preview)}" data-preview-source="${esc(previewSource)}" title="${esc(item.title)} ${panel ? "design" : "live"} preview" tabindex="-1" loading="lazy" inert></iframe>`
+        : img || (url && item.content.kind === "image") ? `<img src="${esc(this.drawnCards.image(p.id, image, img || url))}" data-full="${esc(image)}" data-preview-source="${esc(imageSource)}" referrerpolicy="no-referrer" alt="${esc(item.title)} preview" loading="${this.drawnCards.of(p.id, "image", img || url) ? "eager" : "lazy"}" decoding="async">`
         : pdf ? `<div class="workspace-pdf-fallback"><strong>${esc(item.title)}</strong><span>PDF · ${pdfSupported() ? "Page 1 preview" : "Preview unavailable in this browser"}</span><small>Open to read all pages or download the original.</small></div>${pdfSupported() ? `<iframe class="workspace-pdf-preview" src="${esc(pdfURL)}" data-preview-source="${esc(pdfSource)}" title="${esc(item.title)} first page" loading="lazy" tabindex="-1" inert></iframe>` : ""}`
         : item.childBoardId && !item.content ? coverMarkup(this.snapshot.boardCovers?.[item.childBoardId],item.childBoardId)
         : item.content?.text ? `<div class="workspace-document-preview">${esc(item.content.text.slice(0,2400))}</div>`
@@ -1742,6 +1755,7 @@ export class WorkspaceBoard {
       const template = document.createElement("template");
       template.innerHTML = renderCard(concepts[0]);
       this.reconcileChildren(versionCard, template.content.firstElementChild);
+      this.drawnCards.collect(); this.drawnCards.request();
       this.ageZoom = null; this.syncAges();
       return;
     }
@@ -1785,7 +1799,11 @@ export class WorkspaceBoard {
     this.syncCutMarks();
     this.sizePreviews();
     this.coverObserver = observeCovers(world,this.coverObserver);
+    this.drawnCards.collect();
     this.hooks.layout();
+    // New cards, sizes and versions may need pictures; moving things does not.
+    const wants = JSON.stringify([this.mode, concepts.map(c => [c.placement.id, c.placement.presentation, c.graphItem.content, c.graphItem.preview, c.graphItem.versionStack?.defaultId])]);
+    if (wants !== this.pictureWants) { this.pictureWants = wants; this.drawnCards.request(); }
     this.syncAges();
     this.positionContext();
     this.syncGeometry();
@@ -1817,18 +1835,20 @@ export class WorkspaceBoard {
     this.previewObserver = new ResizeObserver((entries) => {
       for (const { target } of entries) this.sizePreview(target);
     });
-    document.querySelectorAll(".workspace-live-preview").forEach((el) => {
-      this.sizePreview(el);
+    // Read every size, then write: one layout for the whole board instead of one per page.
+    const previews = [...document.querySelectorAll(".workspace-live-preview")], scales = previews.map((el) => this.previewScale(el));
+    previews.forEach((el, index) => {
+      el.style.setProperty("--preview-scale", String(scales[index]));
       this.previewObserver.observe(el);
     });
   }
-  sizePreview(el) {
+  sizePreview(el) { el.style.setProperty("--preview-scale", String(this.previewScale(el))); }
+  previewScale(el) {
     const width = Number(el.dataset.previewWidth) || 1000,
       height = Number(el.dataset.previewHeight) || 720;
-    const scale = !el.classList.contains("workspace-document-excerpt-preview")
+    return !el.classList.contains("workspace-document-excerpt-preview")
       ? Math.min(el.clientWidth / width, el.clientHeight / height)
       : el.clientWidth / width;
-    el.style.setProperty("--preview-scale", String(scale));
   }
   selectionMenu() {
     this.closeArrangeMenu();

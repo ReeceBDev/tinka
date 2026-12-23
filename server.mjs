@@ -24,6 +24,7 @@ import {createDocument,saveDocument} from './lib/documents.mjs';
 import {wantsReturnMark,injectReturnMark,resourcePlaces} from './lib/return-mark.mjs';
 import {createUpdateService} from './lib/update-browser.mjs';
 import {createInboxWaiter} from './lib/inbox-wait.mjs';
+import {createPictureService,pictureFile,picturesRoot} from './lib/pictures.mjs';
 
 const appRoot=path.dirname(fileURLToPath(import.meta.url));
 const publicRoot=path.join(appRoot,'public');
@@ -40,7 +41,7 @@ export function closeAppServer(server){
   // handler may still be taking the metadata lock or writing derived indexes. Live updates read
   // outside any request, so their lock-taking reads are tracked too: exiting during one would
   // leave a lock nobody owns.
-  if(!closing.has(server)){server.pushHub?.close();server.inboxWaiter?.stop();closing.set(server,new Promise(resolve=>server.close(resolve)).then(()=>settleRequests(server)));}
+  if(!closing.has(server)){server.pushHub?.close();server.inboxWaiter?.stop();const pictures=server.pictures?.close();closing.set(server,new Promise(resolve=>server.close(resolve)).then(()=>settleRequests(server)).then(()=>pictures));}
   return closing.get(server);
 }
 function sendJson(res,status,value){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8',...noStore});res.end(JSON.stringify(value));}
@@ -91,10 +92,10 @@ async function boardCatalog(config){
   });
   return {...legacy,boards:newestBoardsFirst([...legacy.boards.filter(board=>!migrated.has(board.id)),...boards]),workspaceRevision:workspace.revision,revision:`${legacy.revision}:${workspace.revision}`};
 }
-async function sendFile(req,res,root,relative,{url=null}={}){
+async function sendFile(req,res,root,relative,{url=null,cache='no-cache'}={}){
   const file=await existingInside(root,relative);
   const size=file.stat.size;
-  const headers={'Content-Type':types[path.extname(file.path).toLowerCase()]||'application/octet-stream','X-Content-Type-Options':'nosniff','Cache-Control':'no-cache','Accept-Ranges':'bytes'};
+  const headers={'Content-Type':types[path.extname(file.path).toLowerCase()]||'application/octet-stream','X-Content-Type-Options':'nosniff','Cache-Control':cache,'Accept-Ranges':'bytes'};
   // Project HTML opened as the page itself gets the "Back to Tinka" mark (lib/return-mark.mjs);
   // frames, ranges, curl and agents get the file's exact bytes, so caches must key on the header.
   if(url&&/^text\/html\b/i.test(headers['Content-Type'])){
@@ -137,6 +138,7 @@ export function createAppServer(config,{updates=createUpdateService(config)}={})
     return graph?buildWorkspaceLiveState(config,id,{board:graph,memo}):createLiveState(config,id,{cacheMs:0})();
   }});
   const inbox=createInboxWaiter(config,{onPresence:value=>push.presence(value)});
+  const pictures=createPictureService(config,{base:()=>`http://127.0.0.1:${server.address().port}/`});
   const server=http.createServer(async(req,res)=>{
     let settled;const task=new Promise(resolve=>settled=resolve);server.activeRequests.add(task);
     // close() removes currently idle sockets. An accepted request can become
@@ -250,6 +252,16 @@ export function createAppServer(config,{updates=createUpdateService(config)}={})
         throw new HttpError(405,'Method not allowed.');
       }
       if(pathname==='/api/boards'&&method==='GET'){sendJson(res,200,await boardCatalog(config));return;}
+      // Real pictures of a large board's Tinkas (lib/pictures.mjs). Asking queues the missing ones.
+      const pictureApi=/^\/api\/boards\/([^/]+)\/pictures$/.exec(pathname);
+      if(pictureApi){
+        if(method!=='POST')throw new HttpError(405,'Method not allowed.');
+        await checkWrite(req,server,config);const input=await requestJson(req);
+        if(!input||typeof input!=='object'||Array.isArray(input)||!['light','dark'].includes(input.appearance)||input.versions!==undefined&&(!input.versions||typeof input.versions!=='object'||Array.isArray(input.versions)))throw new HttpError(400,'Provide {appearance,versions?,quick?}.');
+        const result=await pictures.want(decodeSegment(pictureApi[1]),{appearance:input.appearance,versions:input.versions||{},quick:input.quick===true});
+        if(!result)throw new HttpError(404,'Board not found.');
+        sendJson(res,200,result);return;
+      }
       const api=/^\/api\/boards\/([^/]+)(?:\/(live|notes))?$/.exec(pathname);
       if(api){
         const id=decodeSegment(api[1]);
@@ -286,6 +298,12 @@ export function createAppServer(config,{updates=createUpdateService(config)}={})
       const boardPage=/^\/boards\/([^/]+)\/?$/.exec(pathname);
       if(boardPage){const id=decodeSegment(boardPage[1]);if(!await loadGraphBoard(config,id,{versionStacks:false}))await boardDirectory(config.boardsRoot,id);await sendFile(req,res,publicRoot,'board.html');return;}
       if(pathname.startsWith('/app/')){await sendFile(req,res,publicRoot,safeRelative(pathname.slice('/app/'.length)));return;}
+      const picture=/^\/pictures\/([^/]+)$/.exec(pathname);
+      if(picture){
+        if(!pictureFile(config,picture[1]))throw new HttpError(404,'Not found.');
+        // The name carries the content's stamp, so the browser may keep it.
+        await sendFile(req,res,await realpath(picturesRoot(config)).catch(()=>{throw new HttpError(404,'Not found.');}),picture[1],{cache:'private, max-age=31536000, immutable'});return;
+      }
       const resourceFile=/^\/resources\/([^/]+)\/(.+)$/.exec(pathname);
       if(resourceFile){const resource=await resolveResource(config,{rootId:decodeSegment(resourceFile[1]),path:safeRelative(resourceFile[2])});await sendFile(req,res,resource.rootPath,path.relative(resource.rootPath,resource.path).split(path.sep).join('/'),{url});return;}
       const boardFile=/^\/boards\/([^/]+)\/files\/(.+)$/.exec(pathname);
@@ -295,7 +313,7 @@ export function createAppServer(config,{updates=createUpdateService(config)}={})
     finally{server.activeRequests.delete(task);settled();}
   });
   server.activeRequests=new Set();
-  server.pushHub=push;server.inboxWaiter=inbox;server.once('close',()=>push.close());
+  server.pictures=pictures;server.pushHub=push;server.inboxWaiter=inbox;server.once('close',()=>push.close());
   return server;
 }
 export const SAME_PORT_RETRIES=40;

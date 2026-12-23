@@ -1,3 +1,4 @@
+import {setViewScale} from './view-scale.js';
 import {swapFetch, setPageVersion, waitForWritesIdle} from './update-hold.js';
 import {TileNotes, positionTilePopover, bindTileMenu} from './tile-ui.js';
 import {ProjectNavigator} from './navigator.js';
@@ -140,6 +141,8 @@ async function fetchBoard() {
   if (data.schemaVersion === 2) {
     if (!graph) graph = new WorkspaceBoard(appConfig, data, { concepts:()=>all, active:()=>active, zoom:()=>zoom, shiftOrigin:(dx,dy)=>{if(dx||dy){view.x-=dx*zoom;view.y-=dy*zoom;resting=false;shiftSavedViews(dx,dy);}}, shiftViewport:(dx,dy)=>{if(dx||dy)moveView(view.x+dx,view.y+dy);}, holdView:()=>{resting=false;}, revealPlacements:revealPlacements, frame:placements=>{const to=fitSelectionView(placements,fitArea(),1);if(to){zoom=to.zoom;moveView(to.x,to.y);}}, revealTarget:placement=>{const fit=Math.min((viewport.clientWidth-80)/placement.width,(viewport.clientHeight-80)/placement.height,1);changeZoom(fit);const rect=world.getBoundingClientRect(),region=viewport.getBoundingClientRect();moveView(view.x+region.left+viewport.clientWidth/2-(rect.left+(placement.x+graph.origin.x+placement.width/2)*zoom),view.y+region.top+viewport.clientHeight/2-(rect.top+(placement.y+graph.origin.y+placement.height/2)*zoom));}, preview:(c,version)=>previewHref(c,version,'paper',100,versionStamp(version,liveSnapshot?.items?.[c.graphItem.id])), layout:()=>{ if(resting)rest();else applyView(); contentChanged(); }, mode:mode=>{ if(mode==='canvas'){zoom=1;settleCushion();}else{viewport.scrollLeft=0;viewport.scrollTop=0;} requestAnimationFrame(syncMapAvailability); }, fit:(kind,area)=>runFit(kind==='smart'?smartFitTarget():kind,area), toggleMap:()=>setMapOpen(!boardMap.visible,{remember:true}), reloadReader:()=>loadRevision(), saveStatus:setSaveStatus, openOwner:()=>{const c=graph.ownerConcept();if(c)openReader(c.key);}, closeReader:()=>closeReader(), flushNotes:flushNoteEdits, liveReady:()=>{void drainLiveUpdates().catch(()=>{});}, data:acceptGraphData, editNote:(key,anchor)=>openTileNote(key,anchor), readerChanged:()=>{if(active&&dialog.open)renderReaderChrome();}, viewOnly:overview });
     if (overview) graph.mode = 'canvas';
+    // Known pictures first, so a large board does not start every page just to stop it again.
+    else if (graph.mode === 'canvas' && !board) await Promise.race([graph.drawnCards.first(data), new Promise(resolve => setTimeout(resolve, 1500))]);
     return graph.adapt(data);
   }
   if (!Array.isArray(data.rounds)) throw new Error('The board manifest is invalid.');
@@ -256,9 +259,12 @@ function sharpenAfterZoom() {
 function applyView() {
   if (graph?.mode === 'grid') { plane.style.transform='none'; world.style.transform='none'; syncViewChrome(); return; }
   Object.assign(view, clampView(view));
+  // Read before anything is written: afterwards each read would lay the board out again.
+  const size = { width: viewport.clientWidth, height: viewport.clientHeight };
   plane.style.transform = `translate(${Math.round(view.x)}px, ${Math.round(view.y)}px)`;
   world.style.transform = `scale(${zoom})`;
   sharpenAfterZoom();
+  graph?.drawnCards.moved({ x: view.x, y: view.y, zoom, ...size });
   const percent = Math.round(zoom * 100);
   slider.value = String(sliderFromZoom(zoom));
   slider.setAttribute('aria-valuetext', `${percent} percent`);
@@ -1579,6 +1585,7 @@ function applyBoardSnapshotNow(snapshot) {
       if (loaded?.id === id && loaded.revision !== revision) {
         const card = world.querySelector(`.workspace-card[data-key="${CSS.escape(concept.key)}"]`);
         const frame = card?.querySelector('.workspace-live-preview iframe');
+        graph.drawnCards.changed(card, previewHref(concept, version, 'paper', 100, revision));
         if (frame) {
           const source=new URL(frame.src,location.href);
           if(source.pathname==='/app/media.html'&&['panel','card'].includes(source.searchParams.get('mode'))&&source.searchParams.get('kind')==='markdown'){source.searchParams.set('v',revision);replaceFrame(frame,source.href);}
@@ -1590,12 +1597,15 @@ function applyBoardSnapshotNow(snapshot) {
           source.searchParams.set('v', revision);
           pdf.src = source.href;
         }
-        const image = card?.querySelector('.workspace-card-preview img');
+        const image = card?.querySelector('.workspace-card-preview > img:not(.workspace-page-picture)');
         if (image) {
-          const source = new URL(image.src, location.href);
+          const source = new URL(image.dataset.full, location.href), small = image.getAttribute('src') !== image.dataset.full;
           source.searchParams.set('v', revision);
-          image.src = source.href;
+          image.dataset.full = source.href;
+          // A small copy stays until the new one is made.
+          if (!small) image.src = source.href;
         }
+        graph.drawnCards.request();
       }
       loadedPreviews.set(concept.key, {id, revision});
     }
@@ -2134,10 +2144,14 @@ function setCanvasPattern(pattern, { save = true } = {}) {
 function syncViewChrome() {
   const percent = Math.round(zoom * 100);
   const readout = $('zoom-menu-toggle');
-  if (readout && readout.textContent !== `${percent}%`) { readout.textContent = `${percent}%`; readout.setAttribute('aria-label', `Zoom ${percent}%, zoom and background options`); }
+  if (readout && readout.textContent !== `${percent}%`) {
+    // Edited in place: a new text node makes every body:has() rule look at every card again.
+    if (readout.firstChild?.nodeType === 3) readout.firstChild.data = `${percent}%`; else readout.textContent = `${percent}%`;
+    readout.setAttribute('aria-label', `Zoom ${percent}%, zoom and background options`); }
   const canvasMode = graph?.mode !== 'grid';
   viewport.style.setProperty('--canvas-zoom', String(canvasMode ? zoom : 1));
-  viewport.style.setProperty('--chrome-scale', String(canvasMode ? Math.min(2.4, 1 / zoom) : 1));
+  setViewScale('--canvas-zoom', canvasMode ? zoom : 1);
+  setViewScale('--chrome-scale', canvasMode ? Math.min(2.4, 1 / zoom) : 1);
   // Tile chrome steps back on tiles too small on screen to carry it, so it never covers the drag surface.
   const bucket = !canvasMode ? '100' : zoom >= .85 ? '100' : zoom >= .6 ? '60' : zoom >= .4 ? '40' : zoom >= .25 ? '25' : '0';
   if (viewport.dataset.zoomBucket !== bucket) viewport.dataset.zoomBucket = bucket;

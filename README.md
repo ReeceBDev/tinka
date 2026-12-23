@@ -60,7 +60,7 @@ tinka/
   setup.mjs               Standalone install and update helper to commit with the project
   .gitignore              Ignores only replaceable app and machine-local state
   app/                    Replaceable app; ignored by default
-  local/                  This machine's config, process record and log; ignored
+  local/                  This machine's config, process record, log and board pictures (tinka-pictures/); ignored
 design/boards/            Commit boards, assets, handoffs and .state/notes.json
 ```
 

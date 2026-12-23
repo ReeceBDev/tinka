@@ -68,6 +68,16 @@ html[data-appearance="dark"] #viewport[style*="--board-pattern-dark:"] {
    them would restyle every card and drawing on the board each time. */
 @property --pattern-x { syntax: "*"; inherits: false; }
 @property --pattern-y { syntax: "*"; inherits: false; }
+@property --pattern-step { syntax: "*"; inherits: false; }
+@property --pattern-major { syntax: "*"; inherits: false; }
+@property --pattern-fade { syntax: "*"; inherits: false; }
+@property --pattern-ink { syntax: "*"; inherits: false; }
+@property --pattern-minor { syntax: "*"; inherits: false; }
+@property --pattern-majorline { syntax: "*"; inherits: false; }
+/* Set by view-scale.js on the elements that use them. */
+@property --canvas-zoom { syntax: "*"; inherits: false; }
+@property --chrome-scale { syntax: "*"; inherits: false; }
+@property --age-scale { syntax: "*"; inherits: false; }
 #viewport[data-canvas-pattern] { background-position: var(--pattern-x, 0) var(--pattern-y, 0); }
 /* Dots are a quiet guide: small and well under half the token's ink, so the board reads as paper. */
 #viewport[data-canvas-pattern="dots"] { background-image: radial-gradient(circle, color-mix(in srgb, var(--pattern-ink) 55%, transparent) .8px, transparent 1.05px); background-size: var(--pattern-step, 22px) var(--pattern-step, 22px); }
@@ -266,12 +276,12 @@ body .workspace-add-menu button > span { width: 18px; color: var(--ink-3); text-
   position: absolute; top: 8px; right: 8px; z-index: 6; display: flex; align-items: center; gap: 2px; padding: 3px;
   background: var(--surface-2); color: var(--ink-2); border-radius: 10px; box-shadow: var(--e3);
   opacity: 0; transform: translateY(4px) scale(var(--chrome-scale, 1)); transform-origin: top right;
-  transition: opacity .12s, transform .12s; --ink: #23271f;
+  transition: opacity .12s; --ink: #23271f;
 }
 html[data-appearance="dark"] #world .workspace-tile-toolbar { --ink: #ecece5; }
 #world .workspace-compact > .workspace-tile-toolbar { top: auto; bottom: 38px; transform-origin: bottom right; }
 #world .workspace-card:hover > .workspace-tile-toolbar, #world .workspace-card:focus-within > .workspace-tile-toolbar,
-#world .workspace-card.solo > .workspace-tile-toolbar, #world .workspace-card.inspected > .workspace-tile-toolbar { opacity: 1; transform: scale(var(--chrome-scale, 1)); }
+#world .workspace-card.solo > .workspace-tile-toolbar, #world .workspace-card.inspected > .workspace-tile-toolbar { opacity: 1; transform: scale(var(--chrome-scale, 1)); transition: opacity .12s, transform .12s; }
 #world .workspace-tile-toolbar button {
   position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
   height: 28px; min-height: 0; min-width: 28px; padding: 0 7px; margin: 0; border: 0; border-radius: var(--r-sm);

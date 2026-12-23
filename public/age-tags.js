@@ -208,7 +208,8 @@ export function applyAges(root, layout, tags, tipFor, key = 'placement') {
     const shown = !!choice && choice.form !== 'none';
     if (el.hidden === shown) el.hidden = !shown;
     if (!shown) { if (el.textContent) el.textContent = ''; continue; }
-    el.className = `age-tag${tag.newest ? ' is-newest' : ''}${choice.form === 'dot' ? ` is-dot at-${choice.spot}` : ''}`;
+    const name = `age-tag${tag.newest ? ' is-newest' : ''}${choice.form === 'dot' ? ` is-dot at-${choice.spot}` : ''}`;
+    if (el.className !== name) el.className = name;
     if (el.textContent !== choice.text) el.textContent = choice.text;
     const tip = tipFor(id) || '';
     if (el.dataset.ageTip !== tip) el.dataset.ageTip = tip;

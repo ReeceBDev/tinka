@@ -321,6 +321,8 @@ export class Whiteboard {
   patch(d) {
     const el=document.querySelector(selector(d.id)); if(!el)return;
     const template=document.createElement('template'); template.innerHTML=this.markup(d); const fresh=template.content.firstElementChild;
+    // Whether it is drawn belongs to the view (drawn-cards.js), not to the drawing.
+    if(el.classList.contains('is-away'))fresh.classList.add('is-away');
     for(const attr of [...el.attributes])if(!fresh.hasAttribute(attr.name))el.removeAttribute(attr.name);
     for(const attr of fresh.attributes)if(el.getAttribute(attr.name)!==attr.value)el.setAttribute(attr.name,attr.value);
     el.classList.toggle('whiteboard-editing',this.editor?.id===d.id);
