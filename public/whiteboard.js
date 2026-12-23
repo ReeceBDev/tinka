@@ -215,7 +215,7 @@ export class Whiteboard {
       try {
         for(const [id,draft] of Object.entries(JSON.parse(localStorage.getItem(this.draftKey)||'{}')))
           if(typeof draft.text==='string')this.drafts.set(id,{...draft,pending:false,returned:true,error:draft.error||'Save not confirmed. Retry to check this text.'});
-        if(this.typed&&this.drafts.size){this.persistDrafts();localStorage.removeItem(this.draftKey);}
+        if(this.typed&&this.drafts.size){this.persistDrafts();if(!this.typed.memory.size)localStorage.removeItem(this.draftKey);}
       } catch {}
     }
   }
@@ -1197,12 +1197,11 @@ export class Whiteboard {
     if(many.length>1) {
       // Several selected: one atomic board write removes them all.
       const gone=new Set(many.map(d=>d.id));this.host.decorationSelection=new Set();this.connectMode=false;this.pendingFrom=null;
-      await this.host.history.group(`Delete ${gone.size} drawn elements`,()=>this.saveMany(this.host.snapshot.decorations.filter(d=>!gone.has(d.id))));
-      for(const id of gone)this.drafts.delete(id);this.persistDrafts();this.sync();return;
+      await this.host.history.group(`Delete ${gone.size} drawn elements`,()=>this.saveMany(this.host.snapshot.decorations.filter(d=>!gone.has(d.id))));this.sync();return;
     }
     const id=this.host.activeDecoration;if(!id)return;
     this.cancelEdit({focus:false});this.host.activeDecoration=null;this.connectMode=false;this.pendingFrom=null;
-    await this.host.writeStructural('removeDecoration',{boardId:this.host.snapshot.id,decorationId:id});this.drafts.delete(id);this.persistDrafts();await this.host.refresh({saveReview:false});this.sync();
+    await this.host.writeStructural('removeDecoration',{boardId:this.host.snapshot.id,decorationId:id});await this.host.refresh({saveReview:false});this.sync();
   }
   // Everything typed and not yet saved, the open editor included, as it is right now.
   persistDrafts() {

@@ -2,18 +2,34 @@
 // they are saved. A reload, a closed tab, a crash or an update of Tinka leaves them behind, and the
 // next page on the same scope takes them over.
 //
-// Every page owns its entries, one key each, so two tabs never overwrite each other. A page holds a
-// Web Lock for as long as it lives; another page may take an entry only once that lock is gone.
+// Three rules hold for everything kept here:
+// 1. An entry goes only when its words were saved or the person threw them away. Reading it, or
+//    something else coming back first, never removes it.
+// 2. One comes back at a time for one place, the newest first. While a page has an entry of its own
+//    for that place it cannot take another; the next one waits until that one is saved or thrown away.
+// 3. Entries of other pages are asked for only when a page loads or a person opens that place.
+//
+// Every page owns its entries, one key each, so two tabs never overwrite each other. Another page may
+// take an entry once its owner is gone: it said so when it closed (the `left` key), or, after a crash,
+// the Web Lock it holds for as long as it lives is free.
 export const TYPING_PAUSE = 300;
 const PAGE = globalThis.crypto?.randomUUID?.() || String(Math.random()).slice(2);
 const DAY = 86_400_000;
 const lockName = owner => `tinka-typed/${owner}`;
 const locks = globalThis.navigator?.locks;
-const watched = new Set();
-let holding = false;
+let holding = false, leaving = false;
+const leftKey = owner => `tinka/typed-left/${owner}`;
+const sayLeft = storage => storage.setItem(leftKey(PAGE), String(Date.now()));
 function hold() {
   if (holding) return; holding = true;
   locks?.request(lockName(PAGE), () => new Promise(() => {})).catch(() => {});
+  // Words stored by a later pagehide listener say it themselves, in `put`.
+  globalThis.addEventListener?.("pagehide", () => { leaving = true; try { if (owns(localStorage, PAGE)) sayLeft(localStorage); } catch {} });
+  globalThis.addEventListener?.("pageshow", () => { leaving = false; try { localStorage.removeItem(leftKey(PAGE)); } catch {} });
+}
+function owns(storage, owner) {
+  for (let i = 0; i < storage.length; i++) { const key = storage.key(i); if (key.includes("/typed/") && key.endsWith(`/${owner}`)) return true; }
+  return false;
 }
 
 /** Run `write` a moment after the last call, at the latest TYPING_PAUSE after the first one. */
@@ -28,26 +44,34 @@ export class TypedWords {
     this.prefix = `tinka/${workspaceId}/typed/${encodeURIComponent(scope)}/`;
     this.storage = storage; this.page = page;
     this.memory = new Map(); // What the browser refused to store stays with this page at least.
+    this.taken = new Map(); // Entries taken over whose old key still holds the only stored copy.
     if (page === PAGE) hold();
   }
   key(id, owner = this.page) { return `${this.prefix}${encodeURIComponent(id)}/${owner}`; }
-  put(id, value) {
-    const entry = {...value, at:Date.now()};
-    try { this.storage.setItem(this.key(id), JSON.stringify(entry)); this.memory.delete(id); return true; }
+  put(id, value, at = Date.now()) {
+    const entry = {...value, at};
+    try { this.storage.setItem(this.key(id), JSON.stringify(entry)); this.memory.delete(id); this.release(id); if (leaving && this.page === PAGE) sayLeft(this.storage); return true; }
     catch { this.memory.set(id, entry); return false; }
   }
   get(id) {
     if (this.memory.has(id)) return this.memory.get(id);
     try { return JSON.parse(this.storage.getItem(this.key(id)) || "null"); } catch { return null; }
   }
-  drop(id) { this.memory.delete(id); try { this.storage.removeItem(this.key(id)); } catch {} }
+  /** Only for words that were saved or that the person threw away. */
+  drop(id) { this.memory.delete(id); this.release(id); try { this.storage.removeItem(this.key(id)); } catch {} }
   /** IDs of the entries this page owns. */
   mine() {
     const ids = new Set(this.memory.keys()), end = `/${this.page}`;
     try { for (let i = 0; i < this.storage.length; i++) { const key = this.storage.key(i); if (key.startsWith(this.prefix) && key.endsWith(end)) ids.add(decodeURIComponent(key.slice(this.prefix.length, -end.length))); } } catch {}
     return [...ids];
   }
-  /** Entries other pages left behind or still hold, oldest first. */
+  // The old key of an entry taken over goes once its words are stored under this page, or are done with.
+  release(id) {
+    const old = this.taken.get(id); if (!old) return;
+    this.taken.delete(id);
+    try { this.storage.removeItem(old.key); if (!owns(this.storage, old.owner)) this.storage.removeItem(leftKey(old.owner)); } catch {}
+  }
+  /** Entries of other pages, newest first. */
   others() {
     const found = [];
     try {
@@ -59,33 +83,34 @@ export class TypedWords {
         try { const value = JSON.parse(this.storage.getItem(key)); if (value) found.push({id:decodeURIComponent(id), owner, key, value}); } catch {}
       }
     } catch {}
-    return found.sort((a, b) => (a.value.at || 0) - (b.value.at || 0));
+    return found.sort((a, b) => (b.value.at || 0) - (a.value.at || 0));
   }
-  /** Call `gone` once when a page that still holds entries here has closed. */
-  watch(gone) {
-    for (const {owner} of this.others()) {
-      if (!locks || watched.has(owner)) continue;
-      watched.add(owner);
-      locks.request(lockName(owner), () => {}).then(gone, () => {}).finally(() => watched.delete(owner));
+  // Offer one entry. It becomes this page's own only if `take` says true and this page has none for that place.
+  offer({id, owner, key}, take) {
+    let raw, value;
+    try { raw = this.storage.getItem(key); value = raw && JSON.parse(raw); } catch {}
+    if (!value || this.get(id) || take(id, value) !== true) return;
+    this.taken.set(id, {key, owner});
+    if (this.get(id)) { if (!this.memory.has(id)) this.release(id); } // `take` stored them already.
+    else this.put(id, value, value.at);
+  }
+  /** At once: entries of pages that said they were closing. For a place the person opens. */
+  claimLeft(take) {
+    for (const entry of this.others()) {
+      let left = null; try { left = this.storage.getItem(leftKey(entry.owner)); } catch {}
+      if (left) this.offer(entry, take);
     }
   }
-  /** Offer every entry whose page is gone to `take(id, value)`. Returning true makes it this page's
-   *  own; anything else leaves it where it is, for a later look or another page. `alive` also offers
-   *  what a page that is still open holds: only for one that has said it is done with it. */
+  /** Also entries of pages that are gone without a word (a crash). For a page that loads.
+   *  `alive` offers those of open pages too: only for one that has said it is done with it. */
   async claim(take, {alive = false} = {}) {
-    for (const {id, owner, key} of this.others()) {
-      const move = () => {
-        const raw = this.storage.getItem(key); if (!raw) return;
-        const value = JSON.parse(raw);
-        // Without locks nobody can tell whether that page still lives; a day without a letter decides.
-        if (!alive && !locks && Date.now() - (value.at || 0) < DAY) return;
-        if (take(id, value) !== true) return;
-        this.storage.removeItem(key);
-        if (!this.get(id)) this.put(id, value);
-      };
+    this.claimLeft(take);
+    for (const entry of this.others()) {
       try {
-        if (locks && !alive) await locks.request(lockName(owner), {ifAvailable:true}, lock => { if (lock) move(); });
-        else move();
+        if (alive) this.offer(entry, take);
+        else if (locks) await locks.request(lockName(entry.owner), {ifAvailable:true}, lock => { if (lock) this.offer(entry, take); });
+        // Without locks nobody can tell whether that page still lives; a day without a letter decides.
+        else if (Date.now() - (entry.value.at || 0) > DAY) this.offer(entry, take);
       } catch {}
     }
   }

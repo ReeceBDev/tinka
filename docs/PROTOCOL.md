@@ -1440,8 +1440,11 @@ their existing autosave behavior; notes and favorites remain shared by reference
 
 Unsaved words live in localStorage through `public/typed-words.js`, one key per entry
 and page: `tinka/WORKSPACE/typed/SCOPE/ID/PAGE`. A page holds the Web Lock
-`tinka-typed/PAGE` while it lives; another page takes an entry only once that lock is
-free. Nothing is sent per keystroke: `public/typed-return.js` saves board text as one
+`tinka-typed/PAGE` while it lives and writes `tinka/typed-left/PAGE` when it closes;
+another page takes an entry only once it finds that mark or the lock free, on load or
+when the person opens that place. An entry is removed only when its words were saved
+or thrown away: a page takes one entry per place, the newest, and leaves the others
+until its own is gone. Nothing is sent per keystroke: `public/typed-return.js` saves board text as one
 guarded `updateDecoration` and a document through its usual PUT with the revision it
 was typed on, only while the text it was typed over is unchanged.
 

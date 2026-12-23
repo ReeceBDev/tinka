@@ -102,6 +102,51 @@ try {
     await type(b,'From B','other');await a.close();
     await b.reload();await until(async()=>await text()==='From A'&&await text('other')==='From B','both tabs\' words');
   });
+  // Two tabs with words for the same place, both closed. The newest comes first; the other waits its turn.
+  const kept=page=>page.evaluate(()=>Object.entries(localStorage).filter(([key])=>key.includes('/typed/')).map(([,value])=>value).join('\n'));
+  await run('two closed tabs, one sticky',async({open,type,text})=>{
+    const a=await open();await type(a,'From A');const b=await open();await type(b,'From B');await a.close();await b.close();
+    const page=await open();await until(async()=>await text()==='From B','the newest is back');await page.waitForTimeout(2000);
+    assert.equal(await text(),'From B','the older one overwrites nothing');assert.match(await kept(page),/From A/);
+    await page.reload();await page.getByRole('button',{name:/^Retry/}).first().waitFor();assert.equal(await text(),'From B');assert.match(await kept(page),/From A/);
+  });
+  await run('two closed tabs, Quick jot',async({id,open})=>{
+    const field=page=>page.getByRole('textbox',{name:'Quick jot'}),added=async words=>(await getBoardSnapshot(config,id)).decorations.filter(d=>d.text===words).length;
+    const jot=async words=>{const page=await open();await page.keyboard.press('n');await field(page).waitFor();await page.keyboard.type(words);await page.waitForTimeout(400);return page;};
+    const a=await jot('Jot A'),b=await jot('Jot B');await a.close();await b.close();
+    const page=await open();await until(async()=>await field(page).count()&&await field(page).inputValue()==='Jot B','the newest is back');
+    await page.waitForTimeout(1800);assert.equal(await field(page).inputValue(),'Jot B');assert.match(await kept(page),/Jot A/);
+    await field(page).click();await page.keyboard.press('Enter');await until(async()=>await added('Jot B')===1,'the first is added');
+    await until(async()=>!/Jot B/.test(await kept(page)),'saved words go');await page.keyboard.press('Escape');await field(page).waitFor({state:'detached'});
+    await page.keyboard.press('n');assert.equal(await field(page).inputValue(),'Jot A','then the other');
+    await page.keyboard.press('Enter');await until(async()=>await added('Jot A')===1,'both are added');await until(async()=>!/Jot/.test(await kept(page)),'nothing left behind');
+  });
+  await run('two closed tabs, Add > Item',async({open})=>{
+    const form=async page=>{await page.locator('#workspace-add').click();await page.getByRole('menuitem',{name:/^Item/}).click();const dialog=page.getByRole('dialog',{name:'Add an idea'});await dialog.waitFor();return dialog;};
+    const tabs=[];for(const words of ['Title A','Title B']){const page=await open(),dialog=await form(page);await dialog.getByLabel('Title').fill(words);await page.waitForTimeout(400);await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});tabs.push(page);}
+    for(const tab of tabs)await tab.close();
+    const page=await open();await page.waitForTimeout(1800);let dialog=await form(page);await until(async()=>await dialog.getByLabel('Title').inputValue()==='Title B','the newest');
+    await page.waitForTimeout(300);assert.equal(await dialog.locator('.workspace-kept').count(),1,'one notice');assert.match(await kept(page),/Title A/);
+    await dialog.getByRole('button',{name:'Start over'}).click();await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
+    dialog=await form(page);await until(async()=>await dialog.getByLabel('Title').inputValue()==='Title A','then the other');
+  });
+  await run('two closed tabs, one comment',async({open})=>{
+    const box=page=>page.locator('.ct-card [contenteditable]').first(),start=async page=>{await page.keyboard.press('c');await page.locator('[data-decoration="note"]').click();await box(page).waitFor();};
+    const tabs=[];for(const words of ['Remark A','Remark B']){const page=await open();await start(page);await page.keyboard.type(words);await page.waitForTimeout(400);tabs.push(page);}
+    for(const tab of tabs)await tab.close();
+    const page=await open();await page.waitForTimeout(1800);await start(page);await until(async()=>/Remark B/.test(await box(page).innerText()),'the newest');assert.match(await kept(page),/Remark A/);
+    await page.keyboard.press('ControlOrMeta+Enter');await until(async()=>!/Remark B/.test(await kept(page)),'saved');assert.match(await kept(page),/Remark A/);
+    await page.close();const next=await open();await next.waitForTimeout(1800);assert.match(await kept(next),/Remark A/,'still kept');
+  });
+  await run('nothing comes into a tab at work',async({open,type,text})=>{
+    const a=await open();await a.keyboard.press('n');await a.getByRole('textbox',{name:'Quick jot'}).waitFor();await a.keyboard.type('A jot');await a.waitForTimeout(400);
+    const s=await open();await type(s,'From S');
+    const page=await open();await page.waitForTimeout(1800);await page.keyboard.press('c');await page.locator('[data-decoration="note"]').click();const box=page.locator('.ct-card [contenteditable]').first();await box.waitFor();
+    await page.keyboard.type('One ');await a.close();await s.close();for(const letter of 'two three four five six seven eight'){await page.keyboard.type(letter);await page.waitForTimeout(70);}
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await page.waitForTimeout(400);
+    assert.equal((await box.innerText()).trim(),'One two three four five six seven eight');assert.equal(await page.getByRole('textbox',{name:'Quick jot'}).count(),0);assert.equal(await text(),'Before');
+    assert.match(await kept(page),/A jot/);assert.match(await kept(page),/From S/);
+  });
   await run('document, reload before it saved',async({id,open,context})=>{
     const page=await open();await page.mouse.move(700,500);await page.keyboard.press('d');await page.locator('.workspace-card.doc-editing').waitFor();
     await page.waitForTimeout(500);await page.keyboard.type('Words in a document');await page.waitForTimeout(400);await page.reload();
@@ -116,13 +161,14 @@ try {
     const item=Object.values((await getBoardSnapshot(config,id)).items).find(i=>i.content?.kind==='markdown');
     const name=path.basename(item.content.resource.path),file=(await readdir(fixture,{recursive:true})).find(f=>path.basename(f)===name&&!f.includes('.state'));
     await writeFile(path.join(fixture,file),'# Theirs\n');
-    const next=await open();const dialog=next.getByRole('dialog',{name:'Two versions of a document'});await dialog.waitFor();
+    const next=await open();const dialog=next.getByRole('dialog',{name:'Two versions of a document'});await toast(next).getByRole('button',{name:'See both'}).click();await dialog.waitFor();
     assert.match(await dialog.getByLabel('Saved now').inputValue(),/Theirs/);assert.match(await dialog.getByLabel('Yours').inputValue(),/My lines/);
   });
   await run('Quick jot',async({id,open})=>{
     const page=await open();await page.keyboard.press('n');const field=page.getByRole('textbox',{name:'Quick jot'});await field.waitFor();
     await page.keyboard.type('Half a jot');await page.waitForTimeout(400);await page.reload();await until(async()=>await field.count()&&await field.inputValue()==='Half a jot','jot back');
-    await page.keyboard.press('Escape');await field.waitFor({state:'detached'});await page.reload();await page.locator('[data-decoration="note"]').waitFor();await page.waitForTimeout(1800);
+    assert.equal(await field.evaluate(e=>e===document.activeElement),false,'back without taking the keyboard');
+    await field.click();await page.keyboard.press('Escape');await field.waitFor({state:'detached'});await page.reload();await page.locator('[data-decoration="note"]').waitFor();await page.waitForTimeout(1800);
     assert.equal(await field.count(),0,'closed stays closed');await page.keyboard.press('n');await until(async()=>await field.count()&&await field.inputValue()==='Half a jot','Escape kept it');
     await page.keyboard.press('Enter');await until(async()=>(await getBoardSnapshot(config,id)).decorations.some(d=>d.text==='Half a jot'),'jot added');
     let held;await page.route('**/api/operations',r=>{held=r;});await page.keyboard.type('On its way');await page.keyboard.press('Enter');await until(()=>!!held,'sent');

@@ -6,33 +6,30 @@ import {dialogTypedWords, itemForm, makeDialog, newBoardDialog, escape, resource
 import {readSource} from "./document-editor.js";
 import {swapFetch} from "./update-hold.js";
 
+// Once, when the page loads. A page somebody already works in is left alone: what waits then comes
+// with the next load, or when its box is opened. Nothing here takes the keyboard.
 export function installTypedReturn(board) {
-  let again = 0;
-  const later = wait => { clearTimeout(again); again = setTimeout(look, wait); };
+  let touched = false;
+  const touch = event => { if (event.isTrusted) touched = true; };
+  for (const type of ["pointerdown", "keydown"]) window.addEventListener(type, touch, true);
+  const quiet = () => !touched && !board.commandBusy() && !board.whiteboard?.editing && !board.documentEditing &&
+    !document.querySelector(".ct-card,.quick-jot") && !document.activeElement?.closest("input,textarea,select,iframe,[contenteditable]");
   const look = async () => {
-    if (document.hidden) return;
-    try {
-      if (await returnTypedWords(board) === false) later(1500); // Busy just now.
-      // Another page still holds words: the one before this, still closing, or another tab. Once it
-      // is gone it gets a moment to come back itself (a reload) before its words are taken over.
-      for (const words of [board.typed, board.documentWords, dialogTypedWords(board.config.workspaceId)]) words?.watch(() => later(1200));
-    } catch (error) { console.warn("Typed words not checked:", error.message); }
+    if (!quiet()) return;
+    try { await returnTypedWords(board, quiet); } catch (error) { console.warn("Typed words not checked:", error.message); }
   };
-  look();
-  window.addEventListener("focus", look);
-  document.addEventListener("visibilitychange", look);
+  const start = async () => {
+    await look();
+    // The page before this one can still be closing.
+    setTimeout(async () => { await look(); for (const type of ["pointerdown", "keydown"]) window.removeEventListener(type, touch, true); }, 1500);
+  };
+  if (!document.hidden) start();
+  else document.addEventListener("visibilitychange", start, {once:true});
 }
 
-let looking = null;
-export function returnTypedWords(board) {
-  return looking ||= (async () => {
-    if (board.commandBusy() || board.whiteboard?.editing) return false;
-    await returnCommentDrafts(board);
-    await board.whiteboard?.restoreDrafts();
-    await returnDocuments(board);
-    await returnQuickJot(board);
-    await offerDialogs(board);
-  })().finally(() => { looking = null; });
+export async function returnTypedWords(board, quiet = () => true) {
+  for (const step of [returnCommentDrafts, () => board.whiteboard?.restoreDrafts(), returnDocuments, returnQuickJot, offerDialogs])
+    if (quiet()) await step(board);
 }
 
 // ---------- comments ----------
@@ -41,6 +38,7 @@ export function returnTypedWords(board) {
 async function returnCommentDrafts(board) {
   const {readDrafts, adoptDraft} = await import("./comment-thread.js");
   await board.typed.claim((id, {at, ...value}) => {
+    if (document.querySelector(".ct-card")) return false;
     if (id.startsWith("comment:")) {
       const key = id.slice(8), mine = readDrafts(board)[key];
       if (mine && mine.text !== value.text) return false;
@@ -54,12 +52,8 @@ async function returnCommentDrafts(board) {
 // ---------- Quick jot ----------
 async function returnQuickJot(board) {
   let found = null;
-  const own = board.typed.get("jot");
-  if (!own) await board.typed.claim((id, value) => id === "jot" && (found = value, true));
-  if (found && (found.open || found.waiting?.length)) {
-    if (document.querySelector("dialog[open]")) return;
-    await board.quickJot();
-  }
+  await board.typed.claim((id, value) => id === "jot" && !document.querySelector(".quick-jot") && (found = value, true));
+  if (found && (found.open || found.waiting?.length)) await board.quickJot({focus:false});
 }
 
 // ---------- dialogs ----------
@@ -69,7 +63,7 @@ async function offerDialogs(board) {
   const opens = key => key === `add-item:${id}` || key === `new-board:${id}` || (key.startsWith("edit-item:") && !!items[key.slice(10)]);
   const found = [];
   await typed.claim((key, value) => {
-    if (value.closed || value.offered || !opens(key) || typed.get(key)) return false;
+    if (value.closed || value.offered || !opens(key)) return false;
     found.push([key, value]); return true;
   });
   if (!found.length) return;
@@ -98,7 +92,7 @@ export async function returnDocuments(board, ended) {
   if (ended) later.delete(ended);
   const take = (id, value) => {
     const item = items[id];
-    if (!board.editableDocument(item) || board.documentEditing?.itemId === id || typed.get(id) || typeof value.text !== "string") return false;
+    if (!board.editableDocument(item) || board.documentEditing?.itemId === id || typeof value.text !== "string") return false;
     return true;
   };
   await typed.claim(take);
@@ -120,13 +114,15 @@ export async function returnDocuments(board, ended) {
       try { now = await readSource(resourceURL(item.content.resource)); } catch { continue; }
     }
     later.add(id);
-    reviewDocument(board, typed, {id, item, text, now});
-    return; // One question at a time; the next look brings the others.
+    const current = now;
+    toast(`“${item.title}” changed elsewhere while you were writing in it. Your words are kept.`, {action:"See both", seconds:30,
+      run:() => reviewDocument(board, typed, {id, item, text, now:current})});
+    return; // One question at a time; the next page load brings the others.
   }
 }
 function reviewDocument(board, typed, {id, item, text, now}) {
   const dialog = makeDialog("Two versions of a document",
-    `<p>“${escape(item.title)}” changed elsewhere while you were writing in it. Nothing was overwritten. Close this to decide later.</p>
+    `<p>“${escape(item.title)}” changed elsewhere while you were writing in it. Nothing was overwritten. Close this to decide after the next reload.</p>
     <label>Saved now<textarea readonly rows="8">${escape(now.text)}</textarea></label><label>Yours<textarea name="text" rows="8">${escape(text)}</textarea></label>
     <button type="button" data-keep-saved>Keep the saved one</button><button type="submit" class="workspace-primary">Save yours</button>`,
     async values => { await save(board, id, String(values.get("text") ?? "").replace(/\r\n/g, "\n"), now.revision); typed.drop(id); });

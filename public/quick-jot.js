@@ -99,8 +99,9 @@ function reveal(board, id, form) {
   if (dx || dy) board.hooks.shiftViewport(dx, dy);
 }
 
-export function openQuickJot(board) {
-  if (open) { open.input.focus(); return open; }
+/** `focus:false`: words came back by themselves; the bar shows them and leaves the keyboard alone. */
+export function openQuickJot(board, { focus = true } = {}) {
+  if (open) { if (focus) open.input.focus(); return open; }
   injectStyle();
   const form = document.createElement("form");
   form.className = "quick-jot";
@@ -111,6 +112,8 @@ export function openQuickJot(board) {
   const onResize = () => place(form);
   // Everything typed here is kept until it is on the board: the words in the field and the notes
   // still on their way. Escape closes the bar and keeps the words for next time.
+  // Of several kept ones the newest comes now, the next when the bar opens after that one is done.
+  board.typed?.claimLeft(id => id === "jot");
   const kept = board.typed?.get("jot");
   for (const note of kept?.waiting || []) if (!waiting.some(other => other.id === note.id)) waiting.push(note);
   const keep = () => {
@@ -162,12 +165,13 @@ export function openQuickJot(board) {
       if (open && !open.input.value) { open.input.value = text; done(note); } // keep the words to retry
       return false;
     } finally {
-      if (open && document.activeElement !== input) input.focus({ preventScroll: true });
+      if (focus && open && document.activeElement !== open.input) open.input.focus({ preventScroll: true });
     }
   };
   document.body.append(form);
   place(form); addEventListener("resize", onResize);
-  input.focus();
+  if (focus) input.focus();
+  else input.addEventListener("focus", () => { focus = true; }, { once: true });
   open = { form, input, close };
   if (waiting.length) send();
   return open;

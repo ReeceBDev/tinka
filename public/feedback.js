@@ -68,11 +68,12 @@ export class FeedbackController {
   scopeKey(itemId=this.itemId){return `${this.getBoard().id}/${itemId||'board'}`;}
   persistDrafts(){const saved=[...this.drafts.values()].filter(d=>d.body||d.anchor||d.replyTo).sort((a,b)=>a.updatedAt-b.updatedAt).slice(-20);try{sessionStorage.setItem(this.draftStore,JSON.stringify(saved.map(({pending,...d})=>d)));}catch{}
     // The same drafts of this board, for after this tab (typed-return.js).
-    const typed=this.typed?.();if(!typed)return;const here=new Map(saved.filter(d=>d.boardId===this.getBoard().id&&d.body).map(({pending,...d})=>[d.key,d]));
+    const typed=this.typed?.();if(!typed)return;const here=new Map([...this.drafts.values()].filter(d=>d.boardId===this.getBoard().id&&d.body).map(({pending,...d})=>[d.key,d]));
     for(const key of this.keptTalk)if(!here.has(key)){typed.drop(`talk:${key}`);this.keptTalk.delete(key);}
     for(const [key,draft] of here){typed.put(`talk:${key}`,{draft});this.keptTalk.add(key);}}
   adoptDraft(draft){
     if(typeof draft?.key!=='string'||typeof draft.body!=='string'||draft.body.length>20000)return false;
+    if(this.visible&&this.draft?.key===draft.key)return false;
     const mine=this.drafts.get(draft.key);if(mine?.body&&mine.body!==draft.body)return false;
     if(!mine?.body)this.drafts.set(draft.key,draft);this.keptTalk.add(draft.key);this.persistDrafts();return true;
   }

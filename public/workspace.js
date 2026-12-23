@@ -261,7 +261,7 @@ function keepFields(form, status, {workspaceId, id, name, ...about}) {
   const read = () => Object.fromEntries([...new Set([...form.elements].filter(field => field.name && !field.readOnly &&
     /^(textarea|text|url|radio)$/.test(field.type)).map(field => field.name))].map(field => [field, form.elements[field].value]));
   const base = read();
-  let touched = false, done = false;
+  let touched = false, done = false, shown = false;
   const write = () => {
     if (done) return;
     const values = Object.entries(read()).filter(([field, value]) => value !== base[field]);
@@ -275,7 +275,8 @@ function keepFields(form, status, {workspaceId, id, name, ...about}) {
     (target.length && !target.type ? [...target].find(option => option.checked) : target)?.dispatchEvent(new Event("change", {bubbles:true}));
   };
   const show = entry => {
-    if (done || touched || !entry?.values) return false;
+    if (done || touched || shown || !entry?.values) return false;
+    shown = true;
     for (const [field, value] of Object.entries(entry.values)) set(field, value);
     const note = document.createElement("div"); note.className = "workspace-kept"; note.setAttribute("role", "status");
     const line = document.createElement("p"); line.textContent = "Your words from last time are back. ";
@@ -291,7 +292,11 @@ function keepFields(form, status, {workspaceId, id, name, ...about}) {
   };
   form.addEventListener("input", changed); form.addEventListener("change", changed);
   window.addEventListener("pagehide", typing.now);
-  if (!show(typed.get(id))) typed.claim((other, entry) => other === id && show(entry));
+  // The newest words for this dialog; older ones wait for the next time it opens.
+  if (!show(typed.get(id))) {
+    const take = (other, entry) => other === id && show(entry);
+    typed.claimLeft(take); typed.claim(take);
+  }
   return {finish(saved) {
     typing.stop(); window.removeEventListener("pagehide", typing.now);
     if (saved) typed.drop(id);

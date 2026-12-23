@@ -3998,9 +3998,9 @@ export class WorkspaceBoard {
   editDocument(itemId, options = {}) {
     return import("./board-document.js").then(m => m.editBoardDocument(this, itemId, options)).catch(showFailure);
   }
-  quickJot() {
+  quickJot(options) {
     if (this.mode !== "canvas") this.setMode("canvas");
-    return import("./quick-jot.js").then(m => m.openQuickJot(this)).catch(showFailure);
+    return import("./quick-jot.js").then(m => m.openQuickJot(this, options)).catch(showFailure);
   }
   copyNotes() {
     return import("./board-notes-export.js").then(m => m.copyBoardNotes(this)).catch(showFailure);
