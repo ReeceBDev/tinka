@@ -849,7 +849,10 @@ box, the newest come first and the others after those are saved or thrown away.
 Kept words stay until they are saved, thrown away, or the browser's data is cleared.
 **Cancel** throws away what you typed on the board, **Start over** what is in a form;
 closing a form with × or Escape, and Escape in Quick jot, keep them for next time. A
-notice says so when the browser has no room left to keep words. If the whole browser or the computer dies, the last few seconds can be
-missing. The words are not in another browser, a private window or at another port.
+notice says so when the browser has no room left to keep words. While a document is
+open in the reader, that message can be hidden behind it. If the whole browser or the
+computer dies, the last few seconds can be missing. The words are not in another browser, a private window or at another port.
+Pages opened by Tinka 1.24 or earlier do not keep text in an open editor, so finish
+what you are typing before the update to 1.25.
 
 Home keeps its responsive **Grid** and sorting, and offers **Canvas** for saved board-card positions. Select two or more active graph boards and choose **Arrange** directly from either view to align, distribute or tidy them using the same controls as a board. Arrange enters Canvas; drag or arrow-key nudge selected cards there. Layout Undo/Redo works across reloads in the same tab. Returning to Grid keeps the saved Canvas arrangement. Move, Add reference, Archive and Remove from home retain their existing membership behavior; legacy boards retain their conversion route.
