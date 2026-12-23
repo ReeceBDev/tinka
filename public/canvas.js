@@ -13,7 +13,7 @@ import {bindCommitShortcut,commitShortcutLabel} from './interaction.js';
 import {clampZoom, FIT_MAX_ZOOM, mapWantedByBoard, sameView, sliderFromZoom, zoomFromSlider, stepSliderZoom, wheelZoomFactor} from './canvas-zoom.js';
 import {BoardMap} from './board-map.js';
 import {decorationBounds} from './whiteboard-geometry.js';
-import {ReaderCanvas, contentScrolls} from './reader-canvas.js';
+import {ReaderCanvas, contentScrolls, STEADY_PAUSE} from './reader-canvas.js';
 import {ReaderResourceSurface} from './reader-resource-surface.js';
 import {ReaderPath} from './reader-path.js';
 import {isMacPlatform, readerCommand, stepModifierLabel} from './reader-keys.js';
@@ -872,6 +872,7 @@ function loadRevision({ focus = false } = {}) {
   const href = previewHref(active, variant, readerView.theme, readerView.type, activeRevision || auto?.modifiedAt || 'initial', true);
   readerResource.reset(href);
   replaceFrame($('active-reader'), href);
+  coverOpening();
   if (focus) focusTinka();
 }
 
@@ -1272,7 +1273,8 @@ document.addEventListener('keydown', event => {
 }, true);
 document.addEventListener('keyup', event => { if (event.key === ' ') readerCanvas.setSpacePan(false); }, true);
 // Same-origin content (Tinka's own item, media and board files, and frames inside them)
-// forwards the step/up/down chords and ⌘/Ctrl-scroll or pinch; independent pages cannot.
+// forwards the step/up/down chords, and a ⌘/Ctrl-scroll or pinch it does not handle itself;
+// independent pages cannot.
 // Plain scrolling the content has no use for (an image, a page that fits) pans Tinka's canvas,
 // as it does over the background; anything that scrolls, or handles the wheel itself, keeps it,
 // until it can go no further while a magnified window still overflows the canvas that way: then
@@ -1288,7 +1290,60 @@ function framePoint(win, x, y) {
   } catch {}
   return { x, y };
 }
+// A pinch or ⌘/Ctrl-scroll over content belongs to the content when it handles the event itself,
+// which it says as any page does: by preventing it. Otherwise it zooms the opened page. The
+// browser's own zoom is stopped at once, and the page's answer is read after the event has been
+// everywhere, so it does not matter where the page listens, how late it began to, or whether it
+// stops the event on the way. Once the page has taken part of a pinch the rest is its own too: at
+// the end of its zoom nothing else starts to move.
+const PINCHES = Symbol('tinka-reader-pinch');
+function forwardPinches(frame) {
+  let win, doc;
+  try { win = frame.contentWindow; doc = frame.contentDocument; } catch { return; }
+  // The blank page a frame starts with can share its window with the page that follows.
+  if (!win || !doc || doc.URL === 'about:blank') return;
+  for (const inner of doc.querySelectorAll('iframe')) forwardPinches(inner);
+  if (doc[PINCHES]) return;
+  doc[PINCHES] = true;
+  let taken = false, last = -Infinity, gestureScale = 1;
+  const offer = (event, factor) => {
+    const point = framePoint(win, event.clientX, event.clientY);
+    let prevented = event.defaultPrevented;
+    event.preventDefault();
+    Object.defineProperties(event, {
+      preventDefault: { value() { prevented = true; } },
+      defaultPrevented: { get: () => prevented },
+      returnValue: { get: () => !prevented, set(value) { if (value === false) prevented = true; } },
+    });
+    setTimeout(() => {
+      if (prevented) taken = true;
+      else if (!taken && factor !== 1 && !readerBlocked()) readerCanvas.zoomAtClient(factor, point.x, point.y);
+    });
+  };
+  win.addEventListener('wheel', event => {
+    if (!(event.ctrlKey || event.metaKey) || readerBlocked() || unmagnifies(event)) return;
+    if (event.timeStamp - last > STEADY_PAUSE) taken = false;
+    last = event.timeStamp;
+    offer(event, wheelZoomFactor(event));
+  }, { passive: false, capture: true });
+  win.addEventListener('gesturestart', event => { if (readerBlocked()) return; taken = false; gestureScale = 1; offer(event, 1); }, true);
+  win.addEventListener('gesturechange', event => {
+    if (readerBlocked()) return;
+    const scale = event.scale > 0 ? event.scale : 1, factor = scale / gestureScale;
+    gestureScale = scale;
+    offer(event, factor);
+  }, true);
+}
+// A page is covered as soon as it starts to show, not only once everything in it has loaded:
+// until then a pinch over it would magnify the whole browser page.
+let covering = 0;
+function coverOpening(until = performance.now() + 10000) {
+  clearTimeout(covering);
+  forwardPinches($('active-reader'));
+  if (active && performance.now() < until) covering = setTimeout(coverOpening, 100, until);
+}
 function forwardFrame(frame) {
+  forwardPinches(frame);
   let win, doc;
   try { win = frame.contentWindow; doc = frame.contentDocument; } catch { return; }
   if (!win || !doc || doc[FORWARDED]) return;
@@ -1302,12 +1357,6 @@ function forwardFrame(frame) {
     if (!event.repeat) runReaderCommand(command, { fromFrame: true });
   }, true);
   win.addEventListener('wheel', event => {
-    if (!(event.ctrlKey || event.metaKey) || readerBlocked()) return;
-    event.preventDefault();
-    const point = framePoint(win, event.clientX, event.clientY);
-    readerCanvas.zoomAtClient(wheelZoomFactor(event), point.x, point.y);
-  }, { passive: false, capture: true });
-  win.addEventListener('wheel', event => {
     if (event.ctrlKey || event.metaKey || event.defaultPrevented || readerBlocked()) return;
     const { dx, dy } = readerCanvas.wheelDelta(event);
     if (!dx && !dy) return;
@@ -1315,15 +1364,6 @@ function forwardFrame(frame) {
     event.preventDefault();
     readerCanvas.wheelPan(dx, dy, event);
   }, { passive: false });
-  let gestureScale = 1;
-  win.addEventListener('gesturestart', event => { if (readerBlocked()) return; event.preventDefault(); gestureScale = 1; });
-  win.addEventListener('gesturechange', event => {
-    if (readerBlocked()) return;
-    event.preventDefault();
-    const scale = event.scale > 0 ? event.scale : 1, point = framePoint(win, event.clientX, event.clientY);
-    readerCanvas.zoomAtClient(scale / gestureScale, point.x, point.y);
-    gestureScale = scale;
-  });
   doc.addEventListener('load', event => { if (event.target?.tagName === 'IFRAME') forwardFrame(event.target); }, true);
   for (const inner of doc.querySelectorAll('iframe')) forwardFrame(inner);
 }
@@ -2359,6 +2399,18 @@ function scrollsItself(target, dy) {
   if (!field || !dy) return false;
   return dy > 0 ? field.scrollTop + field.clientHeight < field.scrollHeight - 1 : field.scrollTop > 0;
 }
+// An open dialog or Grid leaves a pinch to the browser, which can magnify the whole page. Pinching
+// back out, for that whole gesture, then stays the browser's everywhere; otherwise the canvas
+// would take it and the page would stay magnified.
+let unmagnifiedAt = -Infinity;
+function unmagnifies(event) {
+  if (!event.ctrlKey || event.deltaY <= 0) return false;
+  const now = performance.now();
+  if (!(window.visualViewport?.scale > 1.001) && now - unmagnifiedAt > STEADY_PAUSE) return false;
+  unmagnifiedAt = now;
+  return true;
+}
+window.addEventListener('wheel', event => { if (unmagnifies(event)) event.stopImmediatePropagation(); }, { capture: true, passive: true });
 // Control/⌘-scroll (and trackpad pinch) zooms about the pointer; any other scroll pans.
 viewport.addEventListener('wheel', event => {
   if (graph?.mode === 'grid') return;

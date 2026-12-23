@@ -235,7 +235,9 @@ An opened Tinka is one level down and keeps the board's frame: the same header
 (Navigator, Home, **‹ its board**, the Tinka's title, Find and the Inspector) and the
 same pill at the lower right (−, the % menu, +, Back after a fit, and Fit). Its
 content sits on a canvas of its own: ⌘/Ctrl-scroll or pinch zooms it about the
-pointer, also over Tinka's own local content, and the page never zooms; drag the
+pointer, also over Tinka's own local content, and the page never zooms. A local page that
+handles the pinch itself, such as a map or a canvas, keeps it and the opened page stays
+put; pinch over the header, or use the pill, to zoom the whole of it. Drag the
 background, or hold Space and drag, to pan. Scrolling pans over the background, and
 over content with nothing to scroll, such as an image zoomed in to fill the view;
 documents and pages that scroll keep scrolling themselves. HTML opens filling the
@@ -360,7 +362,8 @@ New graph boards open in Canvas unless you have already chosen Grid. Scroll with
 a mouse or trackpad to pan; Shift-scroll moves sideways. On a touch screen, swipe
 the background. Pinch or Control/⌘-scroll zooms, from 2% to 1000%, around the
 pointer, including over a Tinka or the floating controls; previews never zoom
-themselves. Fit board and Fit selection never magnify past 125%.
+themselves. On Home and in Grid, a pinch is the browser's own zoom.
+Fit board and Fit selection never magnify past 125%.
 Fit follows the selection: with items selected it reads **Fit selection** with a
 count and frames them; pressed again, or with nothing selected, it fits the whole
 board. **F** does the same when you let it go, and ⌥/Alt-click on Fit always fits the board.

@@ -512,7 +512,9 @@ again; a reload keeps the current view. Zoom on a filled page is the browser's â
 from 25% to 500%: the page lays out at the window divided by the zoom and reflows, still
 covering the window from its top left and scrolling natively to every edge; Actual size
 returns it to 100%. Fit switches to the saved-size surface below, and Back returns to the
-filled zoom; Fill (pill and % menu) returns at 100%. The % menu's Window
+filled zoom; Fill (pill and % menu) returns at 100%. A local page with a zoom of its own
+keeps âŒ˜/Ctrl-scroll and pinch by calling `preventDefault()` on them, as it would in a
+browser tab; otherwise they zoom the opened page. The % menu's Window
 **Saved size** shows that surface without zooming. A chosen Window size
 (Compact, Standard, Wide, Custom) carries over while stepping, as before. Fill is a
 browser view only: nothing is stored and no metadata changes.
