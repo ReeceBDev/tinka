@@ -82,7 +82,9 @@ export function appCommand(app, configPath, action = 'start') {
 export const thisCommand = () => `cd ${quote(process.cwd())} && ${[quote(process.execPath), ...process.argv.slice(1).map(word)].join(' ')}`;
 // One command, two ways out: the agent's own permission request, else the person.
 const OUTSIDE = 'Run this outside the sandbox:';
-export const outside = command => `${OUTSIDE} ask for permission to do so, or, if you cannot, ask the person to run it in their own terminal:\n${command}`;
+// `question` is for a person who knows nothing of sandboxes or servers.
+const MAY_START = 'May I start Tinka so that it keeps running after I finish?';
+export const outside = (command, question = MAY_START) => `${OUTSIDE} ask for permission ("${question}"), or, if you cannot, ask the person to run it in their own terminal:\n${command}`;
 // Shared only by cooperating start/install commands for this app copy. No registry.
 function processAlive(pid) {
   if (!Number.isSafeInteger(pid) || pid < 1) return false;
@@ -437,7 +439,7 @@ async function installArchiveLocked({ zipBytes, checksumText, zipName, installDi
     // Without a local server the new app cannot be checked. A first install stands,
     // unstarted, since it replaces nothing; an update leaves the working app alone.
     unstarted = !!external && await localServerRefused();
-    if (unstarted && current) throw Object.assign(new Error(`${kept()} This sandbox does not allow the local server that checks an update. ${outside(thisCommand())}`), { outside: true });
+    if (unstarted && current) throw Object.assign(new Error(`${kept()} This sandbox does not allow the local server that checks an update. ${outside(thisCommand(), 'May I update Tinka?')}`), { outside: true });
     if (external) {
       const pidFile = `${external.configPath}.pid.json`;
       if (await exists(pidFile)) {
@@ -492,7 +494,7 @@ async function installArchiveLocked({ zipBytes, checksumText, zipName, installDi
     if (error.managed && failures.length === 1 && await sandboxed()) {
       const [reason, advice] = error.message.split(OUTSIDE);
       const again = error.managed === 'stop' || advice;
-      throw Object.assign(new Error(`${installed ? kept() : 'Tinka was not installed.'} ${reason.trim()}${again ? ` ${outside(thisCommand())}` : ''}`), { outside: !!again });
+      throw Object.assign(new Error(`${installed ? kept() : 'Tinka was not installed.'} ${reason.trim()}${again ? ` ${outside(thisCommand(), installed ? 'May I update Tinka?' : 'May I install Tinka?')}` : ''}`), { outside: !!again });
     }
     throw Object.assign(new Error(failures.join(' ')), { outside: !!error.outside });
   } finally {

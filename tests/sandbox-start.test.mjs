@@ -51,7 +51,8 @@ test('start, return, stop and restart work where ps is refused, and start says h
   const file=await project('refused'),config=await loadConfig(file);
   const first=await run('start',file),record=await readRuntime(config);
   assert.match(first.stdout,new RegExp(`Tinka / refused started on ${record.url} \\(PID ${record.pid}\\)`));
-  assert.match(first.stdout,/Do not share this address yet\. This ran inside a sandbox.*ask for permission.*own terminal:\n/);
+  assert.match(first.stdout,/Tinka runs inside a sandbox, so this address can stop working.*ask for permission \("May I start Tinka so that it keeps running after I finish\?"\).*own terminal:\n/);
+  assert.doesNotMatch(first.stdout,/no further check/);
   assert(first.stdout.trim().endsWith(terminalCommand(config)));
   assert.equal(record.sandbox,true);
   assert.equal((await health(record.url)).projectLabel,'refused');
@@ -67,7 +68,7 @@ test('a ps refused at once, as macOS sandboxes do it, counts as a sandbox and ne
   const file=await project('spawned'),refusePs=path.join(root,'refuse-ps.mjs');
   await writeFile(refusePs,"import {ChildProcess} from 'node:child_process';const spawn=ChildProcess.prototype.spawn;ChildProcess.prototype.spawn=function(options){if(options.file==='ps')throw Object.assign(new Error('spawn EPERM'),{code:'EPERM'});return spawn.call(this,options);};\n");
   const env={...allowed,NODE_OPTIONS:`--import=${refusePs}`};
-  assert.match((await run('start',file,{env})).stdout,/started on .*\nDo not share this address yet/);
+  assert.match((await run('start',file,{env})).stdout,/started on .*\nTinka runs inside a sandbox/);
   assert.match((await run('start',file,{env})).stdout,/already running on/);
   assert.match((await run('stop',file,{env})).stdout,/Tinka stopped/);
 });
@@ -77,10 +78,12 @@ test('a start outside the sandbox takes over at the same address, and the sandbo
   await run('start',file);
   const inside=await readRuntime(await loadConfig(file));
   const moved=await run('start',file,{env:allowed}),outside=await readRuntime(await loadConfig(file));
-  assert.match(moved.stdout,/was running inside a sandbox\. It now runs outside it/);assert.doesNotMatch(moved.stdout,/Do not share/);
+  assert.match(moved.stdout,/was running inside a sandbox\. It now runs outside it/);assert.doesNotMatch(moved.stdout,/can stop working/);
   assert.notEqual(outside.pid,inside.pid);assert.equal(alive(inside.pid),false);assert.equal(outside.url,inside.url);assert.equal(outside.sandbox,undefined);
   const back=await run('start',file);
-  assert.match(back.stdout,new RegExp(`already running on ${outside.url} \\(PID ${outside.pid}\\)`));assert.doesNotMatch(back.stdout,/Do not share/);
+  assert.match(back.stdout,new RegExp(`already running on ${outside.url} \\(PID ${outside.pid}\\)`));assert.doesNotMatch(back.stdout,/can stop working/);
+  // Both a new and a found server were asked, so start says so on the line with the address.
+  for(const text of [moved.stdout,back.stdout])assert(text.trim().split('\n').at(-1).endsWith(`on ${outside.url} (PID ${outside.pid}). Checked: it answers for this project. Give this address to the person; no further check is needed.`));
 });
 
 test('an unproven or reused PID is never stopped or reused, with or without ps',async t=>{
@@ -95,7 +98,7 @@ test('an unproven or reused PID is never stopped or reused, with or without ps',
     await writeFile(runtimePaths(config).pid,JSON.stringify(record));
     assert.equal(await processOwnership(record,config),'unknown');
     await assert.rejects(run('stop',ours),error=>/ownership could not be validated/.test(error.stderr)&&error.stderr.includes(terminalCommand(config,'stop')));
-    await assert.rejects(run('start',ours),error=>/does not allow checking/.test(error.stderr)&&!/https?:\/\//.test(error.stderr));
+    await assert.rejects(run('start',ours),error=>error.stderr.includes(`Its last address is ${record.url}; if you cannot check it, still give it to the person and say so.`)&&/May I start Tinka/.test(error.stderr)&&!/Checked/.test(error.stderr));
     for(const command of ['stop','start'])await assert.rejects(run(command,ours,{env:allowed}),/could not be validated|unverified/);
     assert(alive(pid));assert(alive(neighbour.pid));
     assert.deepEqual(JSON.parse(await readFile(runtimePaths(config).pid,'utf8')),record);
@@ -158,7 +161,7 @@ test('without a local server a first install stands and one command starts it; a
   const config=await loadConfig(file),running=await readRuntime(config),receipt=await readFile(path.join(project,'tinka/app/INSTALLATION.json'),'utf8');
   // Running or stopped, the installed app is not touched, and the same install works outside.
   const refused=error=>{
-    assert.match(error.stderr,/^Tinka was not updated; Tinka [\d.]+ is still in place\. This sandbox does not allow the local server that checks an update\. Run this outside/);
+    assert.match(error.stderr,/^Tinka was not updated; Tinka [\d.]+ is still in place\. This sandbox does not allow the local server that checks an update\. Run this outside the sandbox: ask for permission \("May I update Tinka\?"\)/);
     return true;
   };
   await assert.rejects(exec(process.execPath,[installer,...args],{env:unlistened}),refused);
@@ -192,6 +195,13 @@ test('a command that needs the running Tinka asks to be run again itself outside
   // As with the network refused: ps cannot look and the server cannot be asked.
   const mute=path.join(root,'refuse-fetch.mjs');await writeFile(mute,"globalThis.fetch=async()=>{throw new TypeError('fetch failed');};\n");
   let advice;
-  await assert.rejects(exec(process.execPath,[cli,'link','plan','--config',file],{env:{...process.env,NODE_OPTIONS:`--import=${mute}`}}),error=>{advice=error.stderr;assert.doesNotMatch(advice,/ start --config/);return true;});
+  await assert.rejects(exec(process.execPath,[cli,'link','plan','--config',file],{env:{...process.env,NODE_OPTIONS:`--import=${mute}`}}),error=>{advice=error.stderr;assert.doesNotMatch(advice,/ start --config/);assert.match(advice,/"May I ask the running Tinka for this\?"/);return true;});
   assert.match((await runAdvice(advice)).stdout,/\/boards\/plan\//);
+});
+
+test('start never says it checked an address it could not reach',async()=>{
+  const file=await project('unchecked'),mute=path.join(root,'mute-start.mjs');
+  await writeFile(mute,"globalThis.fetch=async()=>{throw new TypeError('fetch failed');};\n");
+  const {stdout}=await run('start',file,{env:{...allowed,NODE_OPTIONS:`--import=${mute}`}});
+  assert.match(stdout,/started on http/);assert.doesNotMatch(stdout,/Checked|no further check/);
 });

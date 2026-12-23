@@ -48,9 +48,10 @@ When asked to open or return to boards, always run the normal `node /absolute/ap
 Treat saved URLs in conversations, bookmarks and project notes as hints: after an
 instance stops, another project may use its port. Run this project's config-specific
 `start` before following or sharing those links, then use the actual URL it prints.
-Before claiming a running workspace, verify `URL/api/health` matches the selected
-canonical config path, boards root and project label. Keep the board/item path from
-an older link only after confirming it exists in this verified workspace.
+When it says the address is checked, no further check is needed; otherwise verify
+`URL/api/health` matches the selected canonical config path, boards root and project
+label. Keep the board/item path from an older link only after confirming it exists in
+this verified workspace.
 
 If start reports that the remembered port was occupied and selects a new URL, tell
 the user that something was using the old port, this project's Tinka moved to the
@@ -58,10 +59,13 @@ printed URL, and the chosen port was saved for next time. Share links using that
 new URL. A fixed-port collision fails instead; report it for a deliberate config
 choice. Do not kill, adopt or reconfigure another instance to resolve a collision.
 
-If a Tinka command says it ran inside a sandbox, or that a sandbox refused something,
-do not share an address yet. Run the command it names outside the sandbox: ask for
-permission, or ask the person to run it in their own terminal. Never answer with a
-foreground `serve` in the sandbox; it stops when your command or turn ends.
+If a Tinka command says it runs inside a sandbox, or that a sandbox refused something,
+run the command it names outside the sandbox: ask for permission with the plain
+question it gives, or ask the person to run it in their own terminal. Never answer with
+a foreground `serve` in the sandbox; it stops when your command or turn ends.
+
+Always give the person the address start printed, with any returned `linkPath` added.
+If you could not check it from inside the sandbox, say so; never leave it out.
 A later start outside the sandbox takes over a server that a sandbox started, normally
 on the same address.
 

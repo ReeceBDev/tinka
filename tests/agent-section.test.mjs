@@ -39,7 +39,7 @@ test('the managed block routes visual work and verifies the current instance con
   assert.doesNotMatch(TINKA_SECTION,/instead of/);
   assert.match(TINKA_SECTION,/\[TINKA\.md\]\(TINKA\.md\)/);
   assert.match(TINKA_SECTION,/run this project's `start` command from TINKA\.md, even if a saved URL answers/);
-  assert.match(TINKA_SECTION,/config path, boards root and project label/);
+  assert.match(TINKA_SECTION,/Start checks its address\nitself: always give the person the one it prints/);assert.doesNotMatch(TINKA_SECTION,/api\/health/);
   assert.match(TINKA_SECTION,/full path of a v22\+ one/);
 });
 

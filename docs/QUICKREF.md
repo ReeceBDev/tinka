@@ -11,15 +11,19 @@ node tinka/app/cli.mjs start --config tinka/local/config.json
 ```
 
 Run it whenever you return to boards, even if an old URL answers; use the URL
-it prints. Before sharing links, check that `URL/api/health` shows this
-project's `configPath`, `boardsRoot` and `projectLabel`. If start moved to a new
-port, tell the user. Never stop or reconfigure another instance. Offer an
-announced update in one sentence; never set `update policy auto` without consent.
+it prints. When it says the address is checked, no further check is needed;
+otherwise check that `URL/api/health` shows this project's `configPath`,
+`boardsRoot` and `projectLabel`. If start moved to a new port, tell the user.
+Never stop or reconfigure another instance. Offer an announced update in one
+sentence; never set `update policy auto` without consent.
 
-If a Tinka command says it ran inside a sandbox, or that a sandbox refused something,
-do not share an address yet. Run the command it names outside the sandbox: ask for
-permission, or ask the person to run it in their own terminal. Never answer with a
-foreground `serve` in the sandbox; it stops when your command or turn ends.
+If a Tinka command says it runs inside a sandbox, or that a sandbox refused something,
+run the command it names outside the sandbox: ask for permission with the plain
+question it gives, or ask the person to run it in their own terminal. Never answer with
+a foreground `serve` in the sandbox; it stops when your command or turn ends.
+
+Always give the person the address start printed, with any returned `linkPath` added.
+If you could not check it from inside the sandbox, say so; never leave it out.
 
 If `node` fails or prints nothing, use the full path of a v22+ one:
 `find ~/.nvm /opt/homebrew/bin /usr/local/bin -path '*bin/node'`.
