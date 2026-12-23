@@ -597,12 +597,19 @@ function readerState() {
 }
 
 // Back and Forward render the state in the URL; they never add entries of their own.
+// An older link to a board's tile: open the board, not the tile's empty page.
+function openTileBoard(key) {
+  const item = (all.find(item => item.key === key) || graph?.ownerConcept(key) || graph?.aliasConcept(key))?.graphItem;
+  if (!item?.childBoardId || item.content) return false;
+  location.replace(`/boards/${encodeURIComponent(item.childBoardId)}/`);
+  return true;
+}
 function route() {
   if (!board || location.hash === routedHash) return;
   const state = parseHash();
   if (state.invalid) commitHistory({ view: 'board', round: null }, 'replace');
   routedHash = location.hash;
-  if (state.view === 'experiment') { openReader(state.key, state.revision, { history: 'replace' }); return; }
+  if (state.view === 'experiment') { if (!openTileBoard(state.key)) openReader(state.key, state.revision, { history: 'replace' }); return; }
   if (dialog.open || active) { closeReader({ history: 'none' }); return; }
   const row = rounds.findIndex(round => round.id === state.round);
   if (row >= 0) showRow(row);
@@ -880,9 +887,11 @@ function loadRevision({ focus = false } = {}) {
   if (focus) focusTinka();
 }
 
+// The Grid lays Tinkas out in the saved order, so stepping follows that there.
+function stepList() { return graph.mode === 'grid' ? all : steps; }
 // Stepping skips reserved and building slots, and board-only Tinkas (those open their board).
 function readerSequence() {
-  if (graph) return steps.filter(c => c.key === active?.key || isSteppable(c.graphItem));
+  if (graph) return stepList().filter(c => c.key === active?.key || isSteppable(c.graphItem));
   return all.filter(concept => concept.key === active?.key || !['reserved', 'building'].includes(liveSnapshot?.concepts?.[concept.key]?.state));
 }
 
@@ -1998,7 +2007,7 @@ function revealStep(placement) {
 function stepOrder() {
   if (!graph) return [];
   const rendered = new Set(graph.renderedPlacements().map(p => p.id));
-  return steps.filter(c => c.placement && rendered.has(c.placement.id)).map(c => ({ id: c.placement.id, concept: c }));
+  return stepList().filter(c => c.placement && rendered.has(c.placement.id)).map(c => ({ id: c.placement.id, concept: c }));
 }
 // The board's "current Tinka": the last one opened or viewed inside (stepping), stepped to
 // with ⌥←/→, or selected on its own. With nothing selected, ⌥←/→ continue from it. Kept per
@@ -2529,11 +2538,7 @@ async function openBoardView() {
   const requested = parseHash();
   if (requested.view === 'experiment') {
     const concept = all.find(item => item.key === requested.key) || graph?.ownerConcept(requested.key) || graph?.aliasConcept(requested.key);
-    // An older link to a board's tile: open the board, not the tile's empty page.
-    if (concept?.graphItem?.childBoardId && !concept.graphItem.content) {
-      location.replace(`/boards/${encodeURIComponent(concept.graphItem.childBoardId)}/`);
-      return;
-    }
+    if (openTileBoard(requested.key)) return;
     currentRound = concept?.row || 0;
     renderNav();
     jump(concept.key);

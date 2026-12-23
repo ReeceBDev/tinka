@@ -178,6 +178,24 @@ try{
  await page.waitForFunction(()=>document.getElementById('reader-count').textContent.trim()==='2 / 8');
  ok((await page.locator('#reader-next').getAttribute('title')).startsWith('Next: Seen a3'),'Next in an opened Tinka names the one seen next');
  await page.keyboard.press('Escape');await page.locator('#reader-dialog').waitFor({state:'hidden'});
+ // The Grid lays Tinkas out in the saved order: stepping there goes card by card, on the board and in an opened Tinka.
+ await page.locator('#board-info-toggle').click();await page.locator('[data-mode="grid"]').click();await page.keyboard.press('Escape');await page.waitForTimeout(150);
+ const inGrid=await page.evaluate(()=>[...document.querySelectorAll('#world .workspace-card')].map(c=>({id:c.dataset.placement,r:c.getBoundingClientRect()})).sort((a,b)=>Math.abs(a.r.top-b.r.top)>20?a.r.top-b.r.top:a.r.left-b.r.left).map(c=>c.id));
+ assert.equal(inGrid.map(nameOf).join(' '),'b4 a3 b1 a1 a4 b3 a2 b2','The Grid shows the order of adding');checks++;
+ await page.evaluate(id=>document.querySelector(`.workspace-card[data-placement="${id}"] [data-placement-select]`).click(),inGrid[0]);
+ const gridSteps=[nameOf((await selected())[0])];for(let i=1;i<8;i++){await step('Alt+ArrowRight');gridSteps.push(nameOf((await selected())[0]));}
+ assert.deepEqual(gridSteps,inGrid.map(nameOf),'⌥→ in the Grid goes to the next card');checks++;
+ await page.locator(`.workspace-card[data-placement="${inGrid[2]}"] [data-open]`).first().evaluate(b=>b.click());await page.locator('#reader-dialog[open]').waitFor();
+ await page.waitForFunction(()=>document.getElementById('reader-count').textContent.trim()==='3 / 8');
+ await page.locator('#reader-next').click();await page.waitForFunction(()=>document.getElementById('reader-count').textContent.trim()==='4 / 8');
+ assert.equal((await page.locator('#reader-name').textContent()).trim(),`Seen ${nameOf(inGrid[3])}`,'Next opened from the Grid is the next card');checks++;
+ await page.keyboard.press('Escape');await page.locator('#reader-dialog').waitFor({state:'hidden'});
+ // An older link to a tile that is only a board opens that board, in a new tab and in one already here.
+ for(const here of [false,true]){
+  if(here){await open('steps');await page.evaluate(id=>{location.hash=`#items/${id}`;},p.boardOnly);}else await page.goto(base+`/boards/steps/#items/${p.boardOnly}`);
+  await page.waitForURL(url=>/^\/boards\/(?!steps\/)[^/]+\/$/.test(url.pathname)&&!url.hash);
+  ok(await page.locator('#reader-dialog').isHidden(),`An old board link opens the board (${here?'same tab':'new tab'})`);
+ }
  // Setting an order keeps it; what is added later comes last; it can be given back to the board.
  const orderDialog=async()=>{await open('seen');await page.locator('#board-info-toggle').click();await page.getByRole('button',{name:'Comparison order…',exact:true}).click();await page.locator('#workspace-order').waitFor();};
  const closed=()=>page.getByRole('dialog',{name:'Comparison order',exact:true}).waitFor({state:'detached'});
