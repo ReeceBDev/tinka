@@ -3,10 +3,14 @@
 // current view, skipping cells that would overlap anything on the board, and
 // the view pans gently to keep the newest jot visible. Esc closes it.
 
+import { whileTyping } from "./typed-words.js";
+
 const STYLE_ID = "quick-jot-style";
 const GAP = 16, MAX_COLS = 4, JOT_W = 180, JOT_H = 140, MARGIN = 24;
 const STICKY = { type: "region", shape: "rectangle", color: "palette:gold" };
 let open = null;
+// Notes still on their way to the board outlive the bar: it can close and open again meanwhile.
+let waiting = [], queue = Promise.resolve();
 
 function injectStyle() {
   if (document.getElementById(STYLE_ID)) return;
@@ -102,10 +106,23 @@ export function openQuickJot(board) {
   form.className = "quick-jot";
   form.innerHTML = `<input type="text" aria-label="Quick jot" placeholder="Jot a note… Enter adds, Esc closes" autocomplete="off">`;
   const input = form.querySelector("input");
-  let layout = null, queue = Promise.resolve();
+  let layout = null;
 
   const onResize = () => place(form);
-  const close = () => { form.remove(); removeEventListener("resize", onResize); open = null; };
+  // Everything typed here is kept until it is on the board: the words in the field and the notes
+  // still on their way. Escape closes the bar and keeps the words for next time.
+  const kept = board.typed?.get("jot");
+  for (const note of kept?.waiting || []) if (!waiting.some(other => other.id === note.id)) waiting.push(note);
+  const keep = () => {
+    typing.stop();
+    const text = open ? open.input.value : input.value;
+    if (text || waiting.length) board.typed?.put("jot", {text, waiting, open:!!open}); else board.typed?.drop("jot");
+  };
+  const typing = whileTyping(keep);
+  input.value = kept?.text || "";
+  input.addEventListener("input", () => typing.soon());
+  window.addEventListener("pagehide", keep);
+  const close = () => { window.removeEventListener("pagehide", keep); form.remove(); removeEventListener("resize", onResize); open = null; keep(); };
   form.addEventListener("keydown", e => {
     e.stopPropagation(); // keep board hotkeys (T, S, D, N…) out of the input
     if (e.key === "Escape") { e.preventDefault(); close(); }
@@ -115,16 +132,24 @@ export function openQuickJot(board) {
     const text = input.value.trim();
     if (!text) return;
     input.value = ""; // keep typing; jots save in order
-    queue = queue.then(() => add(text));
+    const note = {id:crypto.randomUUID(), text};
+    waiting.push(note); keep();
+    send();
   });
-  const add = async text => {
+  const done = note => { waiting = waiting.filter(other => other.id !== note.id); keep(); };
+  // Notes that did not get through go again with the next one.
+  const send = () => { queue = queue.then(async () => { for (const note of [...waiting]) if (waiting.includes(note)) if (await add(note) === false) break; }); };
+  const add = async note => {
+    const {id, text} = note;
     try {
+      if (board.snapshot.decorations?.some(d => d.id === id)) { done(note); return true; }
       if (board.mode !== "canvas") board.setMode("canvas");
       board.whiteboard?.commitEdit?.({ focus: false });
       if (!layout) layout = { anchor: findAnchor(board, form), index: 0 };
       const cell = nextCell(board, layout);
-      const d = { id: crypto.randomUUID(), ...STICKY, x: cell.x, y: cell.y, width: JOT_W, height: JOT_H, text };
+      const d = { id, ...STICKY, x: cell.x, y: cell.y, width: JOT_W, height: JOT_H, text };
       await board.writeStructural("createDecoration", { boardId: board.snapshot.id, decoration: d });
+      done(note);
       // No lingering selection or handles: nothing is active after a jot.
       board.whiteboard?.clearSelection?.({ finishEdit: false });
       board.activeDecoration = null; board.selection?.clear?.();
@@ -132,7 +157,10 @@ export function openQuickJot(board) {
       if (open) reveal(board, d.id, form);
     } catch (error) {
       console.error("Quick Jot could not add a sticky", error);
-      if (open && !input.value) input.value = text; // keep the words to retry
+      try { await board.refresh({ saveReview: false }); } catch {}
+      if (board.snapshot.decorations?.some(d => d.id === id)) { done(note); return true; } // It arrived; only the answer was lost.
+      if (open && !open.input.value) { open.input.value = text; done(note); } // keep the words to retry
+      return false;
     } finally {
       if (open && document.activeElement !== input) input.focus({ preventScroll: true });
     }
@@ -141,5 +169,6 @@ export function openQuickJot(board) {
   place(form); addEventListener("resize", onResize);
   input.focus();
   open = { form, input, close };
+  if (waiting.length) send();
   return open;
 }

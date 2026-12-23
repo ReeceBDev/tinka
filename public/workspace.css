@@ -393,6 +393,34 @@
   color: #71825f;
   padding: 35px;
 }
+.workspace-toast button {
+  margin-left: 8px;
+  padding: 2px 4px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.workspace-toast button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.workspace-kept p {
+  margin: 0 0 8px;
+  font-size: 12px;
+}
+.workspace-kept button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
 .workspace-toast {
   position: fixed;
   bottom: 25px;

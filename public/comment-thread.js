@@ -46,13 +46,16 @@ const sameActor = (a, b) => !!a && !!b && a.id === b.id && (a.kind || "human") =
 // each text sent under that ID that still starts the box unchanged. Trying again uses the same ID, which the
 // server accepts once, so a message whose answer was lost never gets a second copy.
 function draftStore(board) { return `tinka/${board.config?.workspaceId || "local"}/comment-card-drafts`; }
-function readDrafts(board) { try { return JSON.parse(sessionStorage.getItem(draftStore(board)) || "{}") || {}; } catch { return {}; } }
+export function readDrafts(board) { try { return JSON.parse(sessionStorage.getItem(draftStore(board)) || "{}") || {}; } catch { return {}; } }
 function saveDraft(board, key, value) {
   const all = readDrafts(board);
   if (value && (value.text || value.refs?.length)) all[key] = {...value, at:Date.now()}; else delete all[key];
   const keep = Object.entries(all).sort((a, b) => b[1].at - a[1].at).slice(0, 30);
   try { sessionStorage.setItem(draftStore(board), JSON.stringify(Object.fromEntries(keep))); } catch {}
+  // The tab's copy goes with the tab; this one is there for the next (typed-return.js).
+  if (all[key]) board.typed?.put(`comment:${key}`, value); else board.typed?.drop(`comment:${key}`);
 }
+export function adoptDraft(board, key, value) { saveDraft(board, key, value); }
 
 const sentTexts = sending => sending.texts || (sending.text ? [sending.text] : []); // `text`: drafts from Tinka 1.21
 /** Which of `texts` a message was posted with, whatever was done to it since; undefined when none of them. */

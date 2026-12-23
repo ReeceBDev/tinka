@@ -1,6 +1,7 @@
 import {swapFetch} from './update-hold.js';
 import {structuralBaseline} from './structural-guard.js';
 import {bindForm,restoreFocus,commitShortcutLabel} from './interaction.js';
+import {TypedWords,whileTyping} from './typed-words.js';
 // Small shared primitives for graph workspaces; the legacy board stays independent.
 export const escape = (value) =>
   String(value ?? "").replace(
@@ -195,7 +196,8 @@ export class WorkspaceClient {
     }
   }
 }
-export function toast(message) {
+/** `action` adds one button to the notice; `run` is what it does. */
+export function toast(message, {action, run, seconds = action ? 12 : 6} = {}) {
   let node = document.getElementById("workspace-toast");
   if (!node) {
     node = document.createElement("div");
@@ -205,11 +207,16 @@ export function toast(message) {
     document.body.append(node);
   }
   node.textContent = message;
+  if (action) {
+    const button = Object.assign(document.createElement("button"), {type:"button", textContent:action});
+    button.onclick = () => { node.hidden = true; run(); };
+    node.append(" ", button);
+  }
   node.hidden = false;
   clearTimeout(node.timer);
   node.timer = setTimeout(() => {
     node.hidden = true;
-  }, 6000);
+  }, seconds * 1000);
 }
 export function showFailure(error) {
   const d = makeDialog(
@@ -243,8 +250,57 @@ export function bindBackdropDismiss(dialog, dismiss = () => dialog.close()) {
     backdropClick = false;
   });
 }
+const dialogWords = new Map();
+export function dialogTypedWords(workspaceId) {
+  if (!dialogWords.has(workspaceId)) dialogWords.set(workspaceId, new TypedWords(workspaceId, "dialogs"));
+  return dialogWords.get(workspaceId);
+}
+// What was typed into a dialog's fields, compared with what it opened with.
+function keepFields(form, status, {workspaceId, id, name, ...about}) {
+  const typed = dialogTypedWords(workspaceId);
+  const read = () => Object.fromEntries([...new Set([...form.elements].filter(field => field.name && !field.readOnly &&
+    /^(textarea|text|url|radio)$/.test(field.type)).map(field => field.name))].map(field => [field, form.elements[field].value]));
+  const base = read();
+  let touched = false, done = false;
+  const write = () => {
+    if (done) return;
+    const values = Object.entries(read()).filter(([field, value]) => value !== base[field]);
+    if (values.length) typed.put(id, {...about, name, values:Object.fromEntries(values), base:Object.fromEntries(values.map(([field]) => [field, base[field]]))});
+    else typed.drop(id);
+  };
+  const typing = whileTyping(write), changed = event => { if (event.isTrusted) touched = true; typing.soon(); };
+  const set = (field, value) => {
+    const target = form.elements[field]; if (!target || target.value === value) return;
+    target.value = value;
+    (target.length && !target.type ? [...target].find(option => option.checked) : target)?.dispatchEvent(new Event("change", {bubbles:true}));
+  };
+  const show = entry => {
+    if (done || touched || !entry?.values) return false;
+    for (const [field, value] of Object.entries(entry.values)) set(field, value);
+    const note = document.createElement("div"); note.className = "workspace-kept"; note.setAttribute("role", "status");
+    const line = document.createElement("p"); line.textContent = "Your words from last time are back. ";
+    const clear = Object.assign(document.createElement("button"), {type:"button", textContent:"Start over"});
+    clear.onclick = () => { for (const field of Object.keys(entry.values)) set(field, base[field]); typing.now(); note.remove(); form.querySelector("[autofocus]")?.focus(); };
+    line.append(clear); note.append(line);
+    for (const [field, before] of Object.entries(entry.base || {})) {
+      if (!(field in base) || before === base[field]) continue;
+      const other = document.createElement("p"); other.textContent = `Changed elsewhere since. The saved ${field} is now: “${base[field]}”`; note.append(other);
+    }
+    form.querySelector("h2").after(note); write();
+    return true;
+  };
+  form.addEventListener("input", changed); form.addEventListener("change", changed);
+  window.addEventListener("pagehide", typing.now);
+  if (!show(typed.get(id))) typed.claim((other, entry) => other === id && show(entry));
+  return {finish(saved) {
+    typing.stop(); window.removeEventListener("pagehide", typing.now);
+    if (saved) typed.drop(id);
+    else { write(); const entry = typed.get(id); if (entry) typed.put(id, {...entry, closed:true}); }
+    done = true;
+  }};
+}
 export function makeDialog(title, body, onSubmit, {
-  opener = document.activeElement, compact = false, shortcutHint, onDismiss,
+  opener = document.activeElement, compact = false, shortcutHint, onDismiss, keep,
 } = {}) {
   const d = document.createElement("dialog");
   const titleId = "workspace-dialog-" + crypto.randomUUID();
@@ -270,10 +326,13 @@ export function makeDialog(title, body, onSubmit, {
       status.before(hint);
     }
   }
+  // `keep` ({workspaceId, id, title}) holds what is typed until it is saved or cleared; closing keeps it.
+  const kept = keep && keepFields(form, status, {name:title, ...keep});
   let closed = false, controller;
   const finish = (saved = false) => {
     if (closed) return;
     closed = true;
+    kept?.finish(saved);
     if (!saved) onDismiss?.(form);
     controller?.destroy();
     d.close();
@@ -301,14 +360,14 @@ export function makeDialog(title, body, onSubmit, {
   d.showModal();
   return d;
 }
-// Keep the draft on this page if creation is dismissed before it succeeds.
+// A retried creation reuses its operation ID while the name stays the same.
 const boardDrafts = new WeakMap();
 export function newBoardDialog(client, {parentBoardId, opener, refresh, snapshot}) {
   const source = structuredClone(snapshot || {revision:client.revision});
-  const draft = boardDrafts.get(client) || {title:""};
+  const draft = boardDrafts.get(client) || {};
   boardDrafts.set(client, draft);
   return makeDialog("New board",
-    `<label>Board name<input name="title" required maxlength="1000" autocomplete="off" autofocus value="${escape(draft.title)}"></label><button type="submit" class="workspace-primary">Create board</button>`,
+    `<label>Board name<input name="title" required maxlength="1000" autocomplete="off" autofocus></label><button type="submit" class="workspace-primary">Create board</button>`,
     async data => {
       const title = data.get("title").trim();
       if (!title) throw new Error("Enter a name for this board.");
@@ -323,7 +382,7 @@ export function newBoardDialog(client, {parentBoardId, opener, refresh, snapshot
       }
     }, {
       opener, compact:true, shortcutHint:"Enter to create",
-      onDismiss: form => { draft.title = form.elements.title.value; },
+      keep:{workspaceId:client.config.workspaceId, id:`new-board:${parentBoardId || "home"}`},
     });
 }
 export async function enableOrganization(config) {
@@ -564,7 +623,7 @@ export function itemForm(client, { item, boardId, refresh, opener, snapshot }) {
       } else await client.structural('createItem',{boardId,item:patch},creationSource);
       await refresh();
       toast(item ? "Item updated." : "Idea added.");
-    }, {opener});
+    }, {opener, keep:{workspaceId:client.config.workspaceId, id:item ? `edit-item:${item.id}` : `add-item:${boardId}`}});
   const showSection = id => {
     for (const button of dialog.querySelectorAll("[data-item-section]"))
       button.setAttribute("aria-pressed", String(button.dataset.itemSection === id));

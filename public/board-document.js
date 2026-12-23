@@ -174,6 +174,7 @@ function finish(board, session, result) {
 // After a save: title from the first heading while it is still the default, then the board and
 // any other card or open reader of the same document catch up.
 export async function afterEdit(board, itemId, result, sourceFrame) {
+  if (result?.unsaved) { try { await (await import("./typed-return.js")).returnDocuments(board, itemId); } catch (error) { console.warn("Typed words not checked:", error.message); } }
   if (!result?.saved) { try { await board.refresh({saveReview:false}); } catch {} return; }
   const item = documentItem(board, itemId);
   if (result.title && item?.title === DEFAULT_TITLE && result.title !== DEFAULT_TITLE) {

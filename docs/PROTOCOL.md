@@ -1438,6 +1438,13 @@ commits, Cancel discards that draft, and Escape/click-away retains it for return
 Failed saves keep the draft available for retry. Reader and Inspector notes keep
 their existing autosave behavior; notes and favorites remain shared by references.
 
+Unsaved words live in localStorage through `public/typed-words.js`, one key per entry
+and page: `tinka/WORKSPACE/typed/SCOPE/ID/PAGE`. A page holds the Web Lock
+`tinka-typed/PAGE` while it lives; another page takes an entry only once that lock is
+free. Nothing is sent per keystroke: `public/typed-return.js` saves board text as one
+guarded `updateDecoration` and a document through its usual PUT with the revision it
+was typed on, only while the text it was typed over is unchanged.
+
 ### Guarded common saves
 
 New callers can POST an additive envelope to `/api/operations`, use the same JSON

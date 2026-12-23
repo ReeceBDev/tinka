@@ -16,6 +16,7 @@ export class FeedbackController {
     if(!this.actor||!/^human-[a-z0-9-]+$/i.test(this.actor.id)||typeof this.actor.label!=='string'||this.actor.label.length>120)this.actor={id:`human-${crypto.randomUUID()}`,label:'You',kind:'human'};
     this.actor.kind='human';this.saveActor();
     try{for(const d of JSON.parse(sessionStorage.getItem(this.draftStore)||'[]'))if(d&&typeof d.key==='string'&&typeof d.body==='string'&&d.body.length<=20000){d.pending=false;this.drafts.set(d.key,d);}}catch{}
+    this.keptTalk=new Set();
   }
   saveActor(){try{localStorage.setItem(this.actorKey,JSON.stringify(this.actor));}catch{}}
   mount({toolbar,world,viewport}){
@@ -65,7 +66,16 @@ export class FeedbackController {
   failure(error){this.status(error.message);}
   showSettings(show){this.settings.hidden=!show;this.panel.querySelector('[data-feedback-settings]').setAttribute('aria-expanded',String(show));}
   scopeKey(itemId=this.itemId){return `${this.getBoard().id}/${itemId||'board'}`;}
-  persistDrafts(){const saved=[...this.drafts.values()].filter(d=>d.body||d.anchor||d.replyTo).sort((a,b)=>a.updatedAt-b.updatedAt).slice(-20);try{sessionStorage.setItem(this.draftStore,JSON.stringify(saved.map(({pending,...d})=>d)));}catch{}}
+  persistDrafts(){const saved=[...this.drafts.values()].filter(d=>d.body||d.anchor||d.replyTo).sort((a,b)=>a.updatedAt-b.updatedAt).slice(-20);try{sessionStorage.setItem(this.draftStore,JSON.stringify(saved.map(({pending,...d})=>d)));}catch{}
+    // The same drafts of this board, for after this tab (typed-return.js).
+    const typed=this.typed?.();if(!typed)return;const here=new Map(saved.filter(d=>d.boardId===this.getBoard().id&&d.body).map(({pending,...d})=>[d.key,d]));
+    for(const key of this.keptTalk)if(!here.has(key)){typed.drop(`talk:${key}`);this.keptTalk.delete(key);}
+    for(const [key,draft] of here){typed.put(`talk:${key}`,{draft});this.keptTalk.add(key);}}
+  adoptDraft(draft){
+    if(typeof draft?.key!=='string'||typeof draft.body!=='string'||draft.body.length>20000)return false;
+    const mine=this.drafts.get(draft.key);if(mine?.body&&mine.body!==draft.body)return false;
+    if(!mine?.body)this.drafts.set(draft.key,draft);this.keptTalk.add(draft.key);this.persistDrafts();return true;
+  }
   saveDraft(){if(!this.draft)return;if(this.draft.body!==this.textarea.value)this.draft.attempt=null;this.draft.body=this.textarea.value;this.draft.updatedAt=Date.now();this.drafts.set(this.draft.key,this.draft);this.persistDrafts();}
   selectDraft({itemId=this.itemId,anchor,replyTo,fresh=false}={}){
     const scope=this.scopeKey(itemId),explicit=anchor||replyTo||fresh;

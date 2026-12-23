@@ -4,6 +4,7 @@
 // on blur through PUT /api/documents/:itemId with baseRevision; unedited blocks keep their
 // exact source (serializeDocument). Escape or ⌘Enter ends editing (saved).
 import {swapFetch} from "./update-hold.js";
+import {TypedWords,whileTyping} from "./typed-words.js";
 import {markdownToDom,domToMarkdown,serializeDocument,titleFromMarkdown,safeUrl} from "./document-markdown.js";
 import {parseMarkdown,documentTextMap,locateTextAnchor} from "./markdown-document.js";
 
@@ -110,7 +111,13 @@ export function startDocumentEditor(options) {
   // ---------- saving ----------
   let timer = 0, inflight = null, again = false;
   const status = (state, message = "", extra = {}) => onStatus({state, message, ...extra});
-  function schedule() { if (ended) return; clearTimeout(timer); timer = setTimeout(flush, IDLE_MS); status("editing"); }
+  // Between two saves, and while saving fails, the text is kept in this browser (typed-return.js).
+  let typed = null;
+  if (itemId) workspaceId().then(id => { typed = new TypedWords(id, "documents"); if (!ended && current() !== saved) keep(); }).catch(() => {});
+  const keep = () => { keeping.stop(); if (!typed) return; const now = current(); if (now === saved) typed.drop(itemId); else typed.put(itemId, {text:bom + now, revision}); };
+  const keeping = whileTyping(keep);
+  window.addEventListener("pagehide", keep);
+  function schedule() { if (ended) return; keeping.soon(); clearTimeout(timer); timer = setTimeout(flush, IDLE_MS); status("editing"); }
   async function flush() {
     clearTimeout(timer);
     if (conflict) return false;
@@ -137,6 +144,7 @@ export function startDocumentEditor(options) {
       finally { inflight = null; }
     })();
     const result = await inflight;
+    keep();
     if (again) { again = false; return flush(); }
     return result;
   }
@@ -146,7 +154,7 @@ export function startDocumentEditor(options) {
       bom = fresh.text.startsWith(BOM) ? BOM : ""; text = saved = bom ? fresh.text.slice(1) : fresh.text; revision = fresh.revision;
       conflict = false; bar.hidden = true;
       if (sourceMode) raw.value = text; else build(text);
-      resetHistory(); status("idle"); paintMarks();
+      resetHistory(); keep(); status("idle"); paintMarks();
     } catch { status("error", "The document could not be reloaded."); }
   });
 
@@ -437,6 +445,7 @@ export function startDocumentEditor(options) {
     if (ended) return; ended = true;
     clearTimeout(timer); closeLink(false);
     const ok = await flush();
+    keep(); window.removeEventListener("pagehide", keep);
     window.removeEventListener("blur", onBlur); window.removeEventListener("keydown", onWindowKey, true);
     delete root.dataset.documentEditing;
     bar.remove(); linkBox.remove();

@@ -17,6 +17,7 @@ import {canContain,containerDropLabel,containerFor,containerPlacementIds,expandC
 import {containerFlow} from './container-flow.js';
 import {containerLayouts,mountContainerLayout} from './container-layout.js';
 import {mountPresetScrub} from './preset-scrub.js';
+import {whileTyping} from './typed-words.js';
 
 const sides = ['top', 'right', 'bottom', 'left'];
 const shapeNames = {rectangle:'Sticky note', rounded:'Process', diamond:'Decision', ellipse:'Start / end'};
@@ -208,9 +209,14 @@ export class Whiteboard {
     this.heightCache=new Map(); this.fontsGeneration=0; this.drag=null;
     this.editor=null; this.drafts=new Map(); this.taskActivations=new WeakMap(); this.connectMode=false; this.pendingFrom=null;
     this.draftKey=`tinka/${host.config.workspaceId}/whiteboard-drafts/${host.snapshot.id}`;
+    this.typed=host.typed||null;this.keptDrafts=new Map();this.typing=whileTyping(()=>this.persistDrafts());
     if(!host.hooks.viewOnly){
-      try { for(const [id,draft] of Object.entries(JSON.parse(localStorage.getItem(this.draftKey)||'{}')))
-        if(typeof draft.text==='string')this.drafts.set(id,{...draft,pending:false,error:draft.error||'Save not confirmed. Retry to check this text.'}); } catch {}
+      // Drafts from before Tinka 1.25 lived under one key shared by all tabs.
+      try {
+        for(const [id,draft] of Object.entries(JSON.parse(localStorage.getItem(this.draftKey)||'{}')))
+          if(typeof draft.text==='string')this.drafts.set(id,{...draft,pending:false,returned:true,error:draft.error||'Save not confirmed. Retry to check this text.'});
+        if(this.typed&&this.drafts.size){this.persistDrafts();localStorage.removeItem(this.draftKey);}
+      } catch {}
     }
   }
   mount() {
@@ -1191,22 +1197,66 @@ export class Whiteboard {
     if(many.length>1) {
       // Several selected: one atomic board write removes them all.
       const gone=new Set(many.map(d=>d.id));this.host.decorationSelection=new Set();this.connectMode=false;this.pendingFrom=null;
-      await this.host.history.group(`Delete ${gone.size} drawn elements`,()=>this.saveMany(this.host.snapshot.decorations.filter(d=>!gone.has(d.id))));this.sync();return;
+      await this.host.history.group(`Delete ${gone.size} drawn elements`,()=>this.saveMany(this.host.snapshot.decorations.filter(d=>!gone.has(d.id))));
+      for(const id of gone)this.drafts.delete(id);this.persistDrafts();this.sync();return;
     }
     const id=this.host.activeDecoration;if(!id)return;
     this.cancelEdit({focus:false});this.host.activeDecoration=null;this.connectMode=false;this.pendingFrom=null;
-    await this.host.writeStructural('removeDecoration',{boardId:this.host.snapshot.id,decorationId:id});await this.host.refresh({saveReview:false});this.sync();
+    await this.host.writeStructural('removeDecoration',{boardId:this.host.snapshot.id,decorationId:id});this.drafts.delete(id);this.persistDrafts();await this.host.refresh({saveReview:false});this.sync();
   }
+  // Everything typed and not yet saved, the open editor included, as it is right now.
   persistDrafts() {
-    try { localStorage.setItem(this.draftKey,JSON.stringify(Object.fromEntries([...this.drafts].map(([id,draft])=>[id,{...draft,pending:false}])))); } catch {}
+    this.typing.stop();if(!this.typed)return;
+    const now=new Map([...this.drafts].map(([id,{pending,returned,...draft}])=>[id,draft])),session=this.editor;
+    if(session&&(session.textarea.value!==session.initialValue||this.drafts.has(session.id))) {
+      const prior=this.drafts.get(session.id),text=session.textarea.value===session.initialValue?session.original:session.textarea.value;
+      now.set(session.id,{text,original:prior?.original??session.baseText,nativeText:session.rich,source:prior?prior.source:session.source,...(prior?.conflict?{conflict:true}:{})});
+    }
+    for(const id of this.keptDrafts.keys())if(!now.has(id)){this.typed.drop(`text:${id}`);this.keptDrafts.delete(id);}
+    for(const [id,draft] of now) {
+      const stamp=JSON.stringify(draft);
+      if(this.keptDrafts.get(id)!==stamp){this.typed.put(`text:${id}`,draft);this.keptDrafts.set(id,stamp);}
+    }
+  }
+  // Words left behind by a reload, a closed tab, a crash or an update. Where the board still has the
+  // text they were typed over, they are saved by themselves; where it changed, both texts are kept.
+  async restoreDrafts() {
+    if(this.host.hooks.viewOnly||!this.typed||this.restoring)return;
+    this.restoring=true;
+    try {
+      await this.typed.claim((key,value)=>{
+        if(!key.startsWith('text:')||typeof value.text!=='string')return false;
+        const id=key.slice(5);if(this.drafts.has(id)||this.editor?.id===id)return false;
+        this.drafts.set(id,{...value,pending:false,returned:true,error:value.error||'Save not confirmed. Retry to check this text.'});this.keptDrafts.set(id,'');return true;
+      });
+      const save=[];let changed=0;
+      for(const [id,draft] of [...this.drafts]) {
+        if(!draft.returned||draft.pending||this.editor?.id===id)continue;
+        delete draft.returned;
+        const d=this.find(id),saved=d?.text??'';
+        if(!d||draft.nativeText&&d.type!=='text')continue;
+        if(saved===draft.text){this.drafts.delete(id);continue;}
+        if(saved!==draft.original){draft.conflict=true;draft.error='Text changed elsewhere. Review before retrying.';changed++;continue;}
+        draft.source=this.host.client.captureStructural('updateDecoration',{boardId:this.host.snapshot.id,decorationId:id,patch:{text:''}},this.host.structuralSource());
+        draft.operationId=crypto.randomUUID();draft.conflict=false;draft.error=null;save.push([id,draft]);
+      }
+      this.persistDrafts();this.syncLayout();
+      if(save.length)await this.host.history.group('Bring back typed words',async()=>{for(const [id] of save)await this.saveDraft(id);});
+      const back=save.filter(([id,draft])=>this.drafts.get(id)!==draft).length,entry=this.host.history.state.undo.at(-1);
+      if(back)toast(back===1?'The words you were typing are back.':`The words you were typing are back in ${back} places.`,{action:'Undo',run:()=>{
+        if(this.host.history.state.undo.at(-1)===entry)return this.host.replayMovement('undo',{explicit:true});
+        toast('The board has changed since. Use Undo in the top bar.');
+      }});
+      else if(changed)toast('Someone changed a text you were typing in. Your words are kept: press Retry on it to see both.',{seconds:12});
+    } finally {this.restoring=false;}
   }
   orphanDraft() {
-    return [...this.drafts].find(([id,draft])=>draft.nativeText&&this.find(id)?.type!=='text');
+    return [...this.drafts].find(([id,draft])=>{const d=this.find(id);return !d||draft.nativeText&&d.type!=='text';});
   }
   recoverText() {
     const orphan=this.orphanDraft();if(!orphan)return;
     const [id,draft]=orphan;
-    const dialog=makeDialog('Recover unsaved text',`<p>This Text block is no longer on the board. Copy the draft to keep working.</p><label>Your text<textarea readonly>${esc(draft.text)}</textarea></label><button type="button" data-discard-text-draft>Discard draft</button>`);
+    const dialog=makeDialog('Recover unsaved text',`<p>${this.find(id)?'This is no longer a Text block.':'What you were writing on is no longer on the board.'} Copy your words to keep working.</p><label>Your text<textarea readonly>${esc(draft.text)}</textarea></label><button type="button" data-discard-text-draft>Discard draft</button>`);
     dialog.querySelector('[data-discard-text-draft]').onclick=()=>{
       if(this.drafts.get(id)===draft)this.drafts.delete(id);
       this.persistDrafts();this.syncLayout();
@@ -1268,6 +1318,7 @@ export class Whiteboard {
       });
     }
     this.editor=session;element.append(form);element.classList.add('whiteboard-editing');
+    textarea.addEventListener('input',()=>this.typing.soon());
     if(rich&&d.textSizing==='auto'){
       textarea.addEventListener('input',()=>this.previewEditorHeight(session));
       this.previewEditorHeight(session);
@@ -1318,9 +1369,9 @@ export class Whiteboard {
     if(text!==session.original||this.drafts.has(session.id)) {
       const prior=this.drafts.get(session.id);
       this.drafts.set(session.id,{text,original:prior?.original??session.baseText,nativeText:session.rich,source:prior ? prior.source : session.source,
-        operationId:prior?.text===text?prior.operationId:crypto.randomUUID(),pending:false,error:null});
-      this.persistDrafts();
+        operationId:prior?.text===text&&prior.operationId||crypto.randomUUID(),pending:false,error:null});
     }
+    this.persistDrafts();
     this.syncLayout(session.previewHeight!==undefined);
     if(session.finishFocus&&this.host.activeDecoration===session.id)restoreFocus(document.querySelector(selector(session.id)));
     if(session.nextEdit)this.beginEdit(session.nextEdit.id,session.nextEdit.select);
@@ -1332,7 +1383,8 @@ export class Whiteboard {
     session.finishing=true;this.editor=null;cancelAnimationFrame(session.heightFrame);session.binding.destroy();session.form.remove();
     document.querySelector(selector(session.id))?.classList.remove('whiteboard-editing');
     // A draft that predates this session is still recoverable after cancel.
-    if(this.drafts.has(session.id)){const draft=this.drafts.get(session.id);draft.text=session.original;this.persistDrafts();}
+    if(this.drafts.has(session.id)){const draft=this.drafts.get(session.id);draft.text=session.original;}
+    this.persistDrafts();
     this.syncLayout(session.previewHeight!==undefined);
     if(focus)restoreFocus(document.querySelector(selector(session.id)));
     this.host.drainGeometryRefresh();this.host.hooks.liveReady?.();

@@ -34,6 +34,7 @@ import {CLIPBOARD_MIME,CLIPBOARD_PREFIX,clipboardBounds,clipboardBytes,readClipb
 import {EMOJI_STICKER_MIME,emojiSticker} from "./emoji-stickers.js";
 import {mountEmojiPicker} from "./emoji-picker.js";
 import {copyCardPreview} from "./copy-preview.js";
+import {TypedWords} from "./typed-words.js";
 import {fileVersion, fileVersions, modifiedTime, nearbyFileVersions} from "./version-stack.js";
 import {
   WorkspaceClient,
@@ -400,9 +401,10 @@ export class WorkspaceBoard {
     });
     $("workspace-retry-drafts").hidden = !this.pendingReview.size;
     $("workspace-retry-drafts").onclick = () => this.saveReview([], {});
-    window.addEventListener("pagehide", () => this.persistDrafts());
+    window.addEventListener("pagehide", () => { this.persistDrafts(); this.whiteboard?.persistDrafts(); });
     installDateTooltip();
     everyMinute(() => this.syncAges({ refresh:true }));
+    if (!this.hooks.viewOnly) this.typed = new TypedWords(this.config.workspaceId, `board:${this.snapshot.id}`);
     this.whiteboard = new Whiteboard(this);
     this.whiteboard.mount();
     if (!this.hooks.viewOnly) {
@@ -415,6 +417,7 @@ export class WorkspaceBoard {
       getOverrides:()=>this.whiteboard?.overrides,
       getOrigin:()=>this.origin,screenToCanvas:point=>this.canvasPoint(point),
       getMode:()=>this.mode,refresh:()=>this.refresh({saveReview:false})});
+    this.feedback.typed=()=>this.typed;
     this.feedback.mount({toolbar:bar,world:$("world"),viewport:$("viewport")});
     this.feedback.reload().catch(error=>console.warn("Feedback unavailable:",error.message));
     // The Comment tool: pins, the comments layer menu and Send to agent.
@@ -422,6 +425,7 @@ export class WorkspaceBoard {
     this.arrangeInspector(bar);
     this.setMode(this.mode, false);
     this.loadCrumb();
+    if (!this.hooks.viewOnly) import("./typed-return.js").then(m => m.installTypedReturn(this)).catch(error => console.warn("Typed words not checked:", error.message));
     $("workspace-owner").hidden =
       !this.snapshot.items[this.snapshot.ownerItemId]?.content;
     $("workspace-owner").onclick = () => this.hooks.openOwner();
@@ -2043,7 +2047,7 @@ export class WorkspaceBoard {
         this.selection.clear();
         await this.refresh();
         toast("Board created around your selection.");
-      }, {compact:true,shortcutHint:"Enter to create"},
+      }, {compact:true,shortcutHint:"Enter to create",keep:{workspaceId:this.config.workspaceId,id:`new-board-around:${this.snapshot.id}`}},
     );
   }
   newBoard() {
@@ -2068,7 +2072,7 @@ export class WorkspaceBoard {
         await this.refresh();
         this.reader(item);
         toast("Board added. Primary content is still on Content.");
-      }, {compact:true,shortcutHint:"Enter to create"},
+      }, {compact:true,shortcutHint:"Enter to create",keep:{workspaceId:this.config.workspaceId,id:`child-board:${item.id}`}},
     );
   }
   // The opened Tinka's chrome (its down chip, path and Inspector) follows its item.
@@ -4128,7 +4132,7 @@ export class WorkspaceBoard {
         const {resource, ...background} = original.background || {};
         if (rootId) background.resource = {rootId,path};
         await this.saveBackground(background, original);
-      }, {opener,compact:true},
+      }, {opener,compact:true,keep:{workspaceId:this.config.workspaceId,id:`background:${original.id}`}},
     );
     dialog.querySelector("[data-remove-image]")?.addEventListener("click", () => {
       const form = dialog.querySelector("form");

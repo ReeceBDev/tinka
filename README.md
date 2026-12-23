@@ -836,4 +836,14 @@ commits, Cancel discards that draft, and Escape/click-away retains it for return
 Failed saves keep the draft available for retry. Reader and Inspector notes keep
 their existing autosave behavior; notes and favorites remain shared by references.
 
+Words being typed are kept in this browser within a third of a second and survive a
+reload, a closed tab or an update of Tinka: board text (stickies, shapes, texts,
+arrow labels, area names), documents, Quick jot, comments and the fields of Tinka's
+dialogs. Board text and documents then save themselves with a short notice and
+**Undo**; if someone changed the same text meanwhile, both versions are shown and
+nothing is overwritten. Quick jot opens again with its words; a dialog offers to
+open. Cancel throws the words away; Escape in Quick jot and in dialogs keeps them for
+next time. If the whole browser or the computer dies, the last few seconds can be
+missing. The words are not in another browser, a private window or at another port.
+
 Home keeps its responsive **Grid** and sorting, and offers **Canvas** for saved board-card positions. Select two or more active graph boards and choose **Arrange** directly from either view to align, distribute or tidy them using the same controls as a board. Arrange enters Canvas; drag or arrow-key nudge selected cards there. Layout Undo/Redo works across reloads in the same tab. Returning to Grid keeps the saved Canvas arrangement. Move, Add reference, Archive and Remove from home retain their existing membership behavior; legacy boards retain their conversion route.
