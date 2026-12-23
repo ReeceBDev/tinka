@@ -106,6 +106,14 @@ test('a cut in a tag, title, character, script or comment is never half used',as
   const f=fixture({'https://example.com/big':html(start+'é</title>')});assert.equal((await createLinkPreview('https://example.com/big',f.options)).title,'example.com/big');
 });
 
+test('a page of tags that never close is parsed quickly',async()=>{
+  const fill=part=>part.repeat(Math.ceil(LIMIT/part.length)).slice(0,LIMIT-100);
+  for(const body of [fill('<title'),fill('<title>'),fill('<script'),fill('<style x'),`<meta name="description" content="${fill('<script')}">`]){
+    const f=fixture({'https://example.com/big':html(body)}),started=Date.now();await createLinkPreview('https://example.com/big',f.options);
+    assert(Date.now()-started<1500,body.slice(0,40));
+  }
+});
+
 test('oversized JSON is still refused',async()=>{
   const page=html('<title>Page</title><link rel="alternate" type="application/json+oembed" href="/o.json">');
   for(const extra of [json({title:'Big',pad:'x'.repeat(128*1024)}),{...json({title:'Big'}),headers:{'content-type':'application/json','content-length':'999999'}}]){
