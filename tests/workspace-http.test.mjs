@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {mkdtemp,mkdir,readFile,readdir,writeFile,rm,symlink} from 'node:fs/promises';
+import {mkdtemp,mkdir,open,readFile,readdir,rename,writeFile,rm,symlink} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import http from 'node:http';
@@ -9,6 +9,7 @@ import {main} from '../cli.mjs';
 import {loadConfig} from '../lib/config.mjs';
 import {listen,closeAppServer} from '../server.mjs';
 import {withStore} from '../lib/store.mjs';
+import {applyOperation} from '../lib/workspace.mjs';
 
 async function fixture(t,{legacy=false}={}){
   const root=await mkdtemp(path.join(os.tmpdir(),'tinka-workspace-http-'));
@@ -163,6 +164,25 @@ test('declared resource roots preserve relative HTML assets, safe ranges and liv
   const second=await f.get('/api/boards/resources/live');assert.notEqual(second.items.html.revision,first.items.html.revision);assert.equal(second.manifestRevision,first.manifestRevision);
 });
 
+test('a page file being written comes out old or new, never half',async t=>{
+  const f=await fixture(t),dir=path.join(f.root,'boards','pages'),file=path.join(dir,'page.js');await mkdir(dir,{recursive:true});
+  await applyOperation(f.config,{type:'updateWorkspace',patch:{resourceRoots:{pages:{path:'../pages'}}}});
+  const old='a'.repeat(200_000)+'END',next='b'.repeat(900_000)+'END',get=async()=>(await fetch(f.base+'/resources/pages/page.js')).text();
+  await writeFile(file,old);assert.equal(await get(),old);
+  // Written in place, in pieces: cleared, half, whole.
+  for(let turn=0;turn<3;turn++){
+    const handle=await open(file,'w');const reads=[get()];await new Promise(r=>setTimeout(r,20));
+    await handle.write(next.slice(0,400_000));reads.push(get());await new Promise(r=>setTimeout(r,20));reads.push(get());
+    await handle.write(next.slice(400_000));await handle.close();
+    for(const text of await Promise.all(reads))assert.ok(text===next,`whole, not ${text.length}`);
+  }
+  // Replaced in one step, over and over.
+  let done=false;const writer=(async()=>{for(let i=0;i<40;i++){await writeFile(file+'.new',i%2?next:old);await rename(file+'.new',file);await new Promise(r=>setTimeout(r,8));}done=true;})();
+  while(!done)for(const text of await Promise.all([get(),get(),get()]))assert.ok(text===old||text===next,`whole, not ${text.length}`);
+  await writer;
+  const range=await fetch(f.base+'/resources/pages/page.js',{headers:{range:'bytes=-3'}});assert.equal(range.status,206);assert.equal(await range.text(),'END');
+  await writeFile(path.join(dir,'big.bin'),Buffer.alloc(9*1024*1024,7));const big=await fetch(f.base+'/resources/pages/big.bin');assert.equal((await big.arrayBuffer()).byteLength,9*1024*1024);
+});
 test('CLI initializes empty workspaces and operates through the same transaction model',async t=>{
   const f=await fixture(t);
   assert.equal(JSON.parse(await main(['workspace','init','--config',f.configPath])).dryRun,true);

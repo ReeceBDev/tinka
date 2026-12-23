@@ -1,7 +1,6 @@
 import http from 'node:http';
 import {newestBoardsFirst} from './public/board-order.js';
-import {createReadStream} from 'node:fs';
-import {realpath,readFile} from 'node:fs/promises';
+import {open,realpath,readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {boardResponse,discoverBoards,loadBoard,readNotes,writeNotes} from './lib/boards.mjs';
@@ -93,16 +92,42 @@ async function boardCatalog(config){
   });
   return {...legacy,boards:newestBoardsFirst([...legacy.boards.filter(board=>!migrated.has(board.id)),...boards]),workspaceRevision:workspace.revision,revision:`${legacy.revision}:${workspace.revision}`};
 }
+// Agents write pages while people look at them. A file replaced in one step is read from the one file
+// that was opened, so it is the old or the new one. A file written in place is read again until it
+// has been still for a moment. (A writer that pauses longer than that cannot be told from one that
+// is done, and a file that never rests is sent as it is after two seconds. An empty file has probably
+// just been cleared to be written, so it gets a second.) Large files are streamed.
+const SETTLE=60,EMPTY=1000,WHOLE=8*1024*1024;
+async function openSettled(file){
+  for(const until=Date.now()+2000;;){
+    const handle=await open(file,'r');
+    try{
+      const before=await handle.stat(),age=Date.now()-before.mtimeMs,last=Date.now()>=until;
+      // Just written, a file can seem a moment younger than now; far in the future is only a wrong clock.
+      if(last||age<-1000||age>=(before.size?SETTLE:EMPTY)){
+        if(before.size>WHOLE)return {handle,size:before.size};
+        const body=await handle.readFile(),after=await handle.stat();
+        if(last||after.mtimeMs===before.mtimeMs&&after.size===before.size&&body.length===before.size){await handle.close();return {body,size:body.length};}
+      }
+      await handle.close();await new Promise(resolve=>setTimeout(resolve,Math.max(5,SETTLE-Math.max(0,age))));
+    }catch(error){await handle.close().catch(()=>{});throw error;}
+  }
+}
 async function sendFile(req,res,root,relative,{url=null,cache='no-cache'}={}){
   const file=await existingInside(root,relative);
-  const size=file.stat.size;
+  const {body:whole,handle,size}=req.method==='HEAD'?{size:file.stat.size}:await openSettled(file.path);
+  const send=(start,end)=>{
+    if(whole){res.end(whole.subarray(start,end+1));return;}
+    handle.createReadStream({start,end}).on('error',()=>res.destroy()).pipe(res).on('close',()=>handle.close().catch(()=>{}));
+  };
+  try{
   const headers={'Content-Type':types[path.extname(file.path).toLowerCase()]||'application/octet-stream','X-Content-Type-Options':'nosniff','Cache-Control':cache,'Accept-Ranges':'bytes'};
   // Project HTML opened as the page itself gets the "Back to Tinka" mark (lib/return-mark.mjs);
   // frames, ranges, curl and agents get the file's exact bytes, so caches must key on the header.
   if(url&&/^text\/html\b/i.test(headers['Content-Type'])){
     headers.Vary='Sec-Fetch-Dest';
     if(wantsReturnMark(req,url,headers['Content-Type'],size)){
-      const original=await readFile(file.path);
+      const original=whole||await readFile(file.path);
       const body=injectReturnMark(original)||original;
       res.writeHead(200,{...headers,'Content-Length':body.length});
       res.end(req.method==='HEAD'?undefined:body);return;
@@ -119,11 +144,12 @@ async function sendFile(req,res,root,relative,{url=null,cache='no-cache'}={}){
     if(!Number.isSafeInteger(start)||!Number.isSafeInteger(requestedEnd)||suffix===0||start>end||start>=size)throw new HttpError(416,'Invalid range.');
     res.writeHead(206,{...headers,'Content-Range':`bytes ${start}-${end}/${size}`,'Content-Length':end-start+1});
     if(req.method==='HEAD'){res.end();return;}
-    createReadStream(file.path,{start,end}).on('error',()=>res.destroy()).pipe(res);return;
+    send(start,end);return;
   }
   res.writeHead(200,{...headers,'Content-Length':size});
   if(req.method==='HEAD'){res.end();return;}
-  createReadStream(file.path).on('error',()=>res.destroy()).pipe(res);
+  send(0,size-1);
+  }catch(error){await handle?.close().catch(()=>{});throw error;}
 }
 
 export function createAppServer(config,{updates=createUpdateService(config),runtimeToken}={}){
