@@ -98,7 +98,7 @@ test('an unproven or reused PID is never stopped or reused, with or without ps',
     await writeFile(runtimePaths(config).pid,JSON.stringify(record));
     assert.equal(await processOwnership(record,config),'unknown');
     await assert.rejects(run('stop',ours),error=>/ownership could not be validated/.test(error.stderr)&&error.stderr.includes(terminalCommand(config,'stop')));
-    await assert.rejects(run('start',ours),error=>error.stderr.includes(`Its last address is ${record.url}; if you cannot check it, still give it to the person and say so.`)&&/May I start Tinka/.test(error.stderr)&&!/Checked/.test(error.stderr));
+    await assert.rejects(run('start',ours),error=>/^This project's Tinka is not running: nothing answers for it\./.test(error.stderr)&&!/https?:\/\//.test(error.stderr)&&error.stderr.trim().endsWith(terminalCommand(config)));
     for(const command of ['stop','start'])await assert.rejects(run(command,ours,{env:allowed}),/could not be validated|unverified/);
     assert(alive(pid));assert(alive(neighbour.pid));
     assert.deepEqual(JSON.parse(await readFile(runtimePaths(config).pid,'utf8')),record);
@@ -194,8 +194,8 @@ test('a command that needs the running Tinka asks to be run again itself outside
   await run('start',file,{env:allowed});
   // As with the network refused: ps cannot look and the server cannot be asked.
   const mute=path.join(root,'refuse-fetch.mjs');await writeFile(mute,"globalThis.fetch=async()=>{throw new TypeError('fetch failed');};\n");
-  let advice;
-  await assert.rejects(exec(process.execPath,[cli,'link','plan','--config',file],{env:{...process.env,NODE_OPTIONS:`--import=${mute}`}}),error=>{advice=error.stderr;assert.doesNotMatch(advice,/ start --config/);assert.match(advice,/"May I ask the running Tinka for this\?"/);return true;});
+  const {url}=await readRuntime(await loadConfig(file));let advice;
+  await assert.rejects(exec(process.execPath,[cli,'link','plan','--config',file],{env:{...process.env,NODE_OPTIONS:`--import=${mute}`}}),error=>{advice=error.stderr;assert.equal(advice.split('\n')[0],`Last known address, not checked just now: ${url}`);assert.doesNotMatch(advice,/ start --config/);assert.match(advice,/"May I ask the running Tinka for this\?"/);return true;});
   assert.match((await runAdvice(advice)).stdout,/\/boards\/plan\//);
 });
 
