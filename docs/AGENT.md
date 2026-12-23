@@ -69,7 +69,7 @@ on the same address.
 
 Keep a clear boundary between **Tinkas** (the work you are showing) and **Tinka tools** (what you draw and compose directly on the board):
 
-- **Tinkas (`item.create`)** are the actual work pieces you are showing, comparing, versioning, or reviewing — images, HTML mockups and prototypes, PDFs, videos, long-form or file-backed Markdown documents, external URLs, and child boards.
+- **Tinkas (`item.create`)** are the actual work pieces you are showing, comparing, versioning, or reviewing — images, HTML mockups and prototypes, PDFs, videos, long-form or file-backed Markdown documents, external URLs, and child boards. If your page uses Escape, call `preventDefault()`; otherwise Tinka takes it as leaving.
 - **Tinka tools** are native board elements you draw directly on the canvas around and between Tinkas:
   - **Basic everyday tools:**
     - `text.create` — Markdown headings, intros, bullets, and clickable `[ ]` checklists directly on the board (**auto-height by default** — omit `height`).
