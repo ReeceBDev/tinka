@@ -70,6 +70,10 @@ try {
       assert.ok(r&&r.x>=0&&r.x+r.width<=width&&r.y>=0,`in sight at ${width}`);assert.ok(await up.evaluate(el=>{const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}),`on top at ${width}`);}
     await up.click();await page.waitForTimeout(200);assert.equal(await dialog.isVisible(),false);
   });
+  await run('words typed before the page finished loading stay in it','slow',async({page,inner})=>{
+    await inner.evaluate(()=>document.body.append(Object.assign(document.createElement('textarea'),{id:'field'})));await inner.locator('#field').click({noWaitAfter:true});await page.waitForTimeout(300);await page.keyboard.type('early words');
+    assert.equal(await inner.evaluate(()=>document.readyState),'interactive','still loading');assert.equal(await inner.locator('#field').inputValue(),'early words');
+  });
   await run('a page that ignores Escape closes with one press','plain',async({page,dialog,esc})=>{await zoomIn(page);await esc();assert.equal(await dialog.isVisible(),false);});
   await run('a menu closes first, then the peek, then the reader','peek',async({page,dialog,peek,esc})=>{
     await page.locator('#reader-zoom-toggle').click();const menu=page.locator('#reader-zoom-menu');await menu.waitFor();await page.waitForTimeout(100);

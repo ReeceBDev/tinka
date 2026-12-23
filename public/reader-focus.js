@@ -113,12 +113,23 @@ export function keepTinkaFocus({ dialog, frame, stage }) {
   document.addEventListener('keydown', event => { tabbing = event.key === 'Tab'; if (tabbing) release(); }, true);
   addEventListener('blur', later);
   document.addEventListener('focusin', later, true);
-  new MutationObserver(() => { if (dialog.open) { last = null; hold = true; } else hold = false; }).observe(dialog, { attributes: true, attributeFilter: ['open'] });
+  new MutationObserver(() => { if (dialog.open) { last = null; hold = true; watchEarly(frame, true); } else hold = false; }).observe(dialog, { attributes: true, attributeFilter: ['open'] });
 
+  // A page can be worked in long before its last file has arrived. Until a frame's load event, look
+  // for its new document, so that a press in it counts from the start.
+  const early = new Map();
+  const settled = element => { clearInterval(early.get(element)); early.delete(element); };
+  const watchEarly = (element, top) => {
+    settled(element);
+    early.set(element, setInterval(() => {
+      if (!dialog.open || !element.isConnected) settled(element); else watch(element, top);
+    }, 50));
+    element.addEventListener('load', () => settled(element), { once: true });
+  };
   const watch = (element, top) => {
     let win, doc;
     try { win = element.contentWindow; doc = element.contentDocument; } catch { return; }
-    if (!win || !doc || doc[WATCHED]) return;
+    if (!win || !doc || doc[WATCHED] || doc.URL === 'about:blank' && doc.readyState !== 'complete') return;
     doc[WATCHED] = true;
     win.addEventListener('pointerdown', release, true);
     win.addEventListener('focus', later, true);
@@ -128,8 +139,12 @@ export function keepTinkaFocus({ dialog, frame, stage }) {
       if (returned) { returned = false; if (dialog.open) target().focus({ preventScroll: true }); }
       page = null; arm();
     });
+    win.addEventListener('pagehide', () => { if (dialog.open) watchEarly(element, top); });
+    const inside = root => { for (const inner of root.querySelectorAll?.('iframe') || []) { watch(inner, false); watchEarly(inner, false); } };
+    new win.MutationObserver(records => { for (const record of records) for (const node of record.addedNodes) { if (node.tagName === 'IFRAME') watchEarly(node, false); else inside(node); } })
+      .observe(doc, { childList: true, subtree: true });
     doc.addEventListener('load', event => { if (event.target?.tagName === 'IFRAME') { watch(event.target, false); later(); } }, true);
-    for (const inner of doc.querySelectorAll('iframe')) watch(inner, false);
+    inside(doc);
   };
   frame.addEventListener('load', () => {
     arm();
