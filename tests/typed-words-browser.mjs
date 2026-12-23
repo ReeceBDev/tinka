@@ -167,6 +167,12 @@ try {
     if(shown==='Not saved')assert.equal(await text(),'Not saved yet');else assert.fail(`the editor showed ${shown}`);
     await start(page);assert.match(await box(page).innerText(),/A remark/);
   });
+  await run('Cancel throws away words that came back in the editor',async({open,type,text})=>{
+    const page=await open();await page.waitForTimeout(1800);const a=await open();await type(a,'Not wanted');await a.close();
+    await page.locator('[data-decoration="note"]').dblclick();const area=page.locator('.whiteboard-editor textarea');await area.waitFor();assert.equal(await area.inputValue(),'Not wanted');
+    await page.getByRole('button',{name:/^Cancel/}).first().click();await area.waitFor({state:'detached'});assert.doesNotMatch(await kept(page),/Not wanted/);
+    await page.reload();await page.waitForTimeout(2200);assert.equal(await text(),'Before');
+  });
   await run('a document opened in a tab at work has the words',async({id,open,context})=>{
     const a=await open();await a.mouse.move(700,500);await a.keyboard.press('d');await a.locator('.workspace-card.doc-editing').waitFor();await a.waitForTimeout(500);await a.keyboard.type('Saved');await a.waitForTimeout(1800);
     const page=await open();await page.waitForTimeout(1800);await page.mouse.click(1000,700);
@@ -177,6 +183,11 @@ try {
   await run('browser storage full',async({open,type})=>{
     const page=await open();await page.waitForTimeout(800);await page.evaluate(()=>{let s='x'.repeat(1<<20),i=0;while(s.length){try{localStorage.setItem('fill'+i++,s);}catch{s=s.slice(0,s.length>>1);}}});
     await type(page,'Words without room');await toast(page).getByText(/no room left/).waitFor();
+  });
+  await run('browser storage full, in a document',async({open})=>{
+    const page=await open();await page.mouse.move(700,500);await page.keyboard.press('d');await page.locator('.workspace-card.doc-editing').waitFor();await page.waitForTimeout(500);
+    await page.evaluate(()=>{let s='x'.repeat(1<<20),i=0;while(s.length){try{localStorage.setItem('fill'+i++,s);}catch{s=s.slice(0,s.length>>1);}}});
+    await page.keyboard.type('Words without room');await toast(page).getByText(/no room left/).waitFor();
   });
   await run('document, reload before it saved',async({id,open,context})=>{
     const page=await open();await page.mouse.move(700,500);await page.keyboard.press('d');await page.locator('.workspace-card.doc-editing').waitFor();
@@ -190,7 +201,7 @@ try {
     const page=await open();await page.mouse.move(700,500);await page.keyboard.press('d');await page.locator('.workspace-card.doc-editing').waitFor();
     await page.waitForTimeout(500);await page.route('**/api/documents/*',r=>r.abort());await page.keyboard.type('My lines');await page.waitForTimeout(500);await page.close();
     const item=Object.values((await getBoardSnapshot(config,id)).items).find(i=>i.content?.kind==='markdown');
-    const name=path.basename(item.content.resource.path),file=(await readdir(fixture,{recursive:true})).find(f=>path.basename(f)===name&&!f.includes('.state'));
+    const file=(await readdir(fixture,{recursive:true})).find(f=>f.endsWith(`/${item.content.resource.path}`)&&!f.includes('.state'));assert.ok(file);
     await writeFile(path.join(fixture,file),'# Theirs\n');
     const next=await open();const dialog=next.getByRole('dialog',{name:'Two versions of a document'});await toast(next).getByRole('button',{name:'See both'}).click();await dialog.waitFor();
     assert.match(await dialog.getByLabel('Saved now').inputValue(),/Theirs/);assert.match(await dialog.getByLabel('Yours').inputValue(),/My lines/);

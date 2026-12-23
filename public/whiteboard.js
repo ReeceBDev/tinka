@@ -1308,7 +1308,7 @@ export class Whiteboard {
     this.select(id);this.cancel();
     // Words a closed tab left for this text are in the editor when it opens.
     this.typed?.claimLeft((key,value)=>key===`text:${id}`&&this.takeDraft(id,value));
-    const back=this.drafts.get(id);if(back?.returned&&!back.pending){if(back.text===(d.text??'')){this.drafts.delete(id);this.persistDrafts();}else this.readyDraft(id,back);}
+    const back=this.drafts.get(id),brought=!!back?.returned&&!back.pending;if(brought){if(back.text===(d.text??'')){this.drafts.delete(id);this.persistDrafts();}else this.readyDraft(id,back);}
     const existingDraft=this.drafts.get(id);
     if(existingDraft?.pending)return;
     if(existingDraft?.nativeText&&d.type!=='text'){toast('Open Inspector → Edit to recover the earlier Text draft first.');return;}
@@ -1316,7 +1316,7 @@ export class Whiteboard {
     const form=document.createElement('form');form.className='whiteboard-editor';
     form.innerHTML=`<textarea name="text" aria-label="${esc(rich?'Text block':d.type==='line'?'Arrow label':d.shape==='rectangle'?'Sticky note text':'Object text')}" spellcheck="true"></textarea>`;
     const textarea=form.querySelector('textarea');textarea.value=original;
-    const session={id,original,source:this.host.client.captureStructural('updateDecoration',{boardId:this.host.snapshot.id,decorationId:d.id,patch:{text:''}},this.host.structuralSource()),baseText:existingDraft?.original??d.text??'',initialValue:textarea.value,form,textarea,rich,composing:false,requested:false,finishing:false,finishFocus:false};
+    const session={id,original,source:this.host.client.captureStructural('updateDecoration',{boardId:this.host.snapshot.id,decorationId:d.id,patch:{text:''}},this.host.structuralSource()),baseText:existingDraft?.original??d.text??'',initialValue:textarea.value,form,textarea,rich,composing:false,requested:false,finishing:false,finishFocus:false,brought};
     if(rich){
       form.classList.add('whiteboard-markdown-editor');textarea.placeholder='Write something';
       const preview=document.createElement('div');preview.className='deco-body whiteboard-text-preview';preview.hidden=true;
@@ -1393,8 +1393,10 @@ export class Whiteboard {
     const session=this.editor;if(!session||session.finishing)return;
     session.finishing=true;this.editor=null;cancelAnimationFrame(session.heightFrame);session.binding.destroy();session.form.remove();
     document.querySelector(selector(session.id))?.classList.remove('whiteboard-editing');
-    // A draft that predates this session is still recoverable after cancel.
-    if(this.drafts.has(session.id)){const draft=this.drafts.get(session.id);draft.text=session.original;}
+    // Words that came back as this editor opened are what is being cancelled. Any other draft that
+    // predates this session is still recoverable.
+    if(session.brought)this.drafts.delete(session.id);
+    else if(this.drafts.has(session.id)){const draft=this.drafts.get(session.id);draft.text=session.original;}
     this.persistDrafts();
     this.syncLayout(session.previewHeight!==undefined);
     if(focus)restoreFocus(document.querySelector(selector(session.id)));

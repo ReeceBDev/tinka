@@ -32,6 +32,12 @@ function owns(storage, owner) {
   return false;
 }
 
+// Said once, by the page the person looks at: a document's editor runs in a frame of it.
+function noRoom() {
+  let page = globalThis; try { if (page.top.location.origin === page.location.origin) page = page.top; } catch {}
+  page.dispatchEvent?.(new page.Event("tinka-words-unkept"));
+}
+
 /** Run `write` a moment after the last call, at the latest TYPING_PAUSE after the first one. */
 export function whileTyping(write) {
   let timer = 0;
@@ -51,7 +57,7 @@ export class TypedWords {
   put(id, value, at = Date.now()) {
     const entry = {...value, at};
     try { this.storage.setItem(this.key(id), JSON.stringify(entry)); this.memory.delete(id); this.release(id); if (leaving && this.page === PAGE) sayLeft(this.storage); return true; }
-    catch { this.memory.set(id, entry); globalThis.dispatchEvent?.(new Event("tinka-words-unkept")); return false; }
+    catch { this.memory.set(id, entry); noRoom(); return false; }
   }
   get(id) {
     if (this.memory.has(id)) return this.memory.get(id);
