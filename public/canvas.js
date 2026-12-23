@@ -18,6 +18,7 @@ import {ReaderResourceSurface} from './reader-resource-surface.js';
 import {ReaderPath} from './reader-path.js';
 import {isMacPlatform, readerCommand, stepModifierLabel} from './reader-keys.js';
 import {boardStepCommand, boardStepTarget, isSteppable} from './board-step.js';
+import {stepSequence} from './reading-order.js';
 import {quietPointerFocus} from './pointer-focus.js';
 import {voteTotals} from './feedback.js';
 import {fileVersion, fileVersions, modifiedTime, nearbyFileVersions} from './version-stack.js';
@@ -51,6 +52,8 @@ let appConfig;
 let rounds = [];
 let revisions = {};
 let all = [];
+// A graph board's Tinkas in the order Next follows (reading-order.js); `all` keeps the saved order.
+let steps = [];
 let currentRound = 0;
 let zoom = .5;
 let notes = {};
@@ -132,6 +135,7 @@ function replaceFrame(frame, url) {
 function readRound() {
   all = rounds.flatMap((round, row) => (round.concepts || []).map((concept, col) => ({ ...concept, round: round.id, row, col, key: concept.key || `${round.id}/${concept.id}` })));
   if (graph) { const order=graph.snapshot.reviewOrder;all.sort((a,b)=>order.indexOf(a.placement.id)-order.indexOf(b.placement.id)); }
+  if (graph) { const place = new Map(stepSequence(graph.snapshot, new Set(all.map(c => c.placement.id))).map((id, index) => [id, index])); steps = [...all].sort((a, b) => place.get(a.placement.id) - place.get(b.placement.id)); }
 }
 
 async function fetchBoard() {
@@ -878,7 +882,7 @@ function loadRevision({ focus = false } = {}) {
 
 // Stepping skips reserved and building slots, and board-only Tinkas (those open their board).
 function readerSequence() {
-  if (graph) return all.filter(c => c.key === active?.key || isSteppable(c.graphItem));
+  if (graph) return steps.filter(c => c.key === active?.key || isSteppable(c.graphItem));
   return all.filter(concept => concept.key === active?.key || !['reserved', 'building'].includes(liveSnapshot?.concepts?.[concept.key]?.state));
 }
 
@@ -1994,7 +1998,7 @@ function revealStep(placement) {
 function stepOrder() {
   if (!graph) return [];
   const rendered = new Set(graph.renderedPlacements().map(p => p.id));
-  return all.filter(c => c.placement && rendered.has(c.placement.id)).map(c => ({ id: c.placement.id, concept: c }));
+  return steps.filter(c => c.placement && rendered.has(c.placement.id)).map(c => ({ id: c.placement.id, concept: c }));
 }
 // The board's "current Tinka": the last one opened or viewed inside (stepping), stepped to
 // with ⌥←/→, or selected on its own. With nothing selected, ⌥←/→ continue from it. Kept per

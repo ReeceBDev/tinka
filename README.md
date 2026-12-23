@@ -300,8 +300,11 @@ the boards above → this board → this Tinka → its own board, then a numbere
 what sits beside it on this board, and any other boards that also show it. A
 Tinka placed on several boards uses the board you came from. Choose a row to go
 there; a click outside the panel or Escape closes it. **‹ n / N ›**, which holds still at
-the right end of the title row whatever the title, steps through the board in review order,
-skipping reserved, building and board-only Tinkas; the count opens the same list,
+the right end of the title row whatever the title, goes to the next Tinka you see on the
+board: area by area (regions, containers and groups), top to bottom and left to right,
+and row by row inside each. An order set on purpose (Inspector → **Comparison order**,
+or an agent's `reviewOrder`) is followed instead, with Tinkas added later at its end.
+Reserved, building and board-only Tinkas are skipped; the count opens the same list,
 and **↓ Board · N** goes down into the Tinka's own board. Keys: ⌥← / ⌥→ on a Mac or
 Ctrl+← / Ctrl+→ on Windows and Linux step, also while Tinka's own local content has
 focus but never inside a text field; [ and ] step too, and plain ← / → step while

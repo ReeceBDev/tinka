@@ -39,6 +39,11 @@ try{
  const sequence=[p.west,p.middle,p.east,p.giant,p.south,p.last];
  await op('createBoard',{id:'cursor',title:'Cursor'});
  const row=[];for(let i=1;i<=8;i++)row.push(await op('createItem',{boardId:'cursor',item:{title:`Row ${i}`,content:{kind:'note',text:`Row ${i}.`}},placement:{x:(i-1)*420,y:0,width:360,height:240}}).then(r=>r.placementIds[0]));
+ // Added in a scattered order, seen as two regions of two rows.
+ await op('createBoard',{id:'seen',title:'Seen'});
+ const s={};for(const [name,x,y] of [['b4',1300,340],['a3',40,360],['b1',900,60],['a1',40,40],['a4',440,330],['b3',900,340],['a2',440,70],['b2',1300,40]])
+  s[name]=(await op('createItem',{boardId:'seen',item:{title:`Seen ${name}`,content:{kind:'note',text:name}},placement:{x,y,width:360,height:240}})).placementIds[0];
+ for(const x of [860,0])await op('createDecoration',{boardId:'seen',decoration:{type:'region',x,y:0,width:840,height:640,color:'#e8e2d0',text:''}});
  await op('createBoard',{id:'plain',title:'Plain'});await op('createItem',{boardId:'plain',item:{title:'One'},placement:{x:0,y:0,width:320,height:220}});
  server=await listen(config,{port:0});const base=`http://127.0.0.1:${server.address().port}`;
  browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_EXECUTABLE?{executablePath:process.env.CHROMIUM_EXECUTABLE}:{})});
@@ -162,6 +167,28 @@ try{
  // An explicit selection wins over the cursor.
  await page.keyboard.press('Escape');await pick(2);
  await step('Alt+ArrowRight');assert.deepEqual(await selected(),[row[2]],'An explicit selection wins (2 → 3)');checks++;
+
+ // With no order set, Next goes to the next one seen: region by region, row by row, inside and on the board.
+ const nameOf=id=>Object.keys(s).find(n=>s[n]===id),saved=async()=>(await (await fetch(base+'/api/boards/seen')).json()).reviewOrder;
+ const walk=async()=>{await open('seen');await page.evaluate(()=>{for(const k of Object.keys(sessionStorage))if(k.endsWith('/step-cursor'))sessionStorage.removeItem(k);});await open('seen');
+  const out=[];for(let i=0;i<8;i++){await step('Alt+ArrowRight');out.push(nameOf((await selected())[0]));}await page.keyboard.press('Escape');return out.join(' ');};
+ const asSeen='a1 a2 a3 a4 b1 b2 b3 b4';
+ assert.equal(await walk(),asSeen,'⌥→ follows the board as seen');checks++;
+ await page.locator(`.workspace-card[data-placement="${s.a2}"] [data-open]`).first().evaluate(b=>b.click());await page.locator('#reader-dialog[open]').waitFor();
+ await page.waitForFunction(()=>document.getElementById('reader-count').textContent.trim()==='2 / 8');
+ ok((await page.locator('#reader-next').getAttribute('title')).startsWith('Next: Seen a3'),'Next in an opened Tinka names the one seen next');
+ await page.keyboard.press('Escape');await page.locator('#reader-dialog').waitFor({state:'hidden'});
+ // Setting an order keeps it; what is added later comes last; it can be given back to the board.
+ const orderDialog=async()=>{await open('seen');await page.locator('#board-info-toggle').click();await page.getByRole('button',{name:'Comparison order…',exact:true}).click();await page.locator('#workspace-order').waitFor();};
+ const closed=()=>page.getByRole('dialog',{name:'Comparison order',exact:true}).waitFor({state:'detached'});
+ await orderDialog();
+ ok((await page.locator('.workspace-order-row').first().textContent()).includes('Seen a1'),'The order form starts from what is seen');
+ ok(await page.locator('[data-order-seen]').count()===0,'With no order set there is nothing to give back');
+ await page.locator('[data-down="0"]').click();await page.getByRole('button',{name:'Save order',exact:true}).click();await closed();
+ assert.deepEqual((await saved()).map(nameOf),'a2 a1 a3 a4 b1 b2 b3 b4'.split(' '));checks++;
+ assert.equal(await walk(),'a2 a1 a3 a4 b1 b2 b3 b4','A set order stays in force');checks++;
+ await orderDialog();await page.locator('[data-order-seen]').click();await closed();
+ assert.equal(await walk(),asSeen,'Following the board again');checks++;
 
  // Hold Z while drawing a selection box: releasing zooms to the box (Fit selection's margin), once.
  await open('steps');

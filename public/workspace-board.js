@@ -17,6 +17,7 @@ import {containerDropAt,containerDropLabel,containerDropUnchanged,containerMembe
 import {completeGroups,containedOccurrences,includeGroupMembers,sameGroups,selectedGroups} from "./canvas-groups.js";
 import {FeedbackController} from "./feedback.js";
 import {newestBoardsFirst} from "./board-order.js";
+import {orderIsSet, stepSequence} from "./reading-order.js";
 import {reconcileChildren} from "./reconcile.js";
 import {coverMarkup, observeCovers} from "./board-covers.js";
 import {eventFiles,hasFileDrag,validateImportFiles,importLayout,pdfSupported,pdfPreviewURL} from "./file-import.js";
@@ -4137,12 +4138,11 @@ export class WorkspaceBoard {
   }
   orderForm() {
     const original = {id:this.snapshot.id,reviewOrder:[...this.snapshot.reviewOrder]};
-    const placements = this.snapshot.reviewOrder
-      .map((id) => this.snapshot.placements.find((p) => p.id === id))
-      .filter((p) => p && !p.removedAt);
+    const active = this.snapshot.placements.filter((p) => !p.removedAt && !p.deletedAt), set = orderIsSet(this.snapshot);
+    const placements = stepSequence(this.snapshot).map((id) => active.find((p) => p.id === id));
     const d = makeDialog(
       "Comparison order",
-      `<p>Set which item opens next in the reader.</p><div id="workspace-order"></div><button type="submit" class="workspace-primary">Save order</button>`,
+      `<p>${set ? "Next follows this order. New Tinkas come at its end." : "Next follows the board as you see it, area by area and row by row. Save an order here to use that instead."}</p><div id="workspace-order"></div>${set ? '<button type="button" data-order-seen>Follow the board instead</button>' : ""}<button type="submit" class="workspace-primary">Save order</button>`,
       async () => {
         await this.client.guarded('updateBoard', {
           boardId: original.id,
@@ -4151,6 +4151,11 @@ export class WorkspaceBoard {
         await this.refresh();
       },
     );
+    // The order of adding is what a board has when nobody has set one.
+    d.querySelector("[data-order-seen]")?.addEventListener("click", () => {
+      placements.splice(0, placements.length, ...active);
+      d.querySelector("form").requestSubmit();
+    });
     const render = () => {
       d.querySelector("#workspace-order").innerHTML = placements
         .map(

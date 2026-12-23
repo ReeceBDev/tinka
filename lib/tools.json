@@ -2162,7 +2162,7 @@
     },
     {
       "name": "board.update",
-      "description": "Update board title, review order, existing decorations or background.",
+      "description": "Update board title, reviewOrder (placement IDs in the order Next follows; without a set order Next follows the board as seen), existing decorations or background.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
