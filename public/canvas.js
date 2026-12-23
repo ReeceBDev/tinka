@@ -1448,6 +1448,28 @@ function landFromChild() {
 }
 addEventListener('pageshow', event => { if (event.persisted) landFromChild(); });
 
+// Escape pressed while Tinka's own bar has the keyboard (after a click on the title or the zoom, or
+// before the page was touched at all): the opened page is asked first, exactly as if it had been
+// pressed there, so a peek or menu inside it closes before the page itself. It answers at once, by
+// preventing the default or not. A page that does nothing with it, or one of another site, which
+// cannot be asked, never holds Escape up. (item-content.js prevents an Escape its page left unused and
+// sends `reader-close`, which arrives here without an event and closes.)
+let askingPage = false;
+function pageTakesEscape(event) {
+  if (event?.view !== window) return false; // Pressed in the page: it has had its say.
+  try {
+    let element = $('active-reader'), target = null;
+    while (element?.tagName === 'IFRAME' || element?.tagName === 'FRAME') {
+      const inner = element.contentDocument; if (!inner?.body) break;
+      target = inner.activeElement || inner.body;
+      element = inner.querySelector('.item-full-frame') || target;
+    }
+    if (!target) return false;
+    const view = target.ownerDocument.defaultView;
+    askingPage = true;
+    return !target.dispatchEvent(new view.KeyboardEvent('keydown', {key:'Escape', code:'Escape', keyCode:27, which:27, bubbles:true, cancelable:true, composed:true, view}));
+  } catch { return false; } finally { askingPage = false; }
+}
 // Escape closes the innermost thing first (feedback, the path, the % menu, the Inspector,
 // the left panel, notes while typing in them), otherwise goes up to the board.
 function handleEscape(event) {
@@ -1458,6 +1480,7 @@ function handleEscape(event) {
   if (!readerInfo.hidden) { setReaderInfoOpen(false, { focus: true }); return true; }
   if (projectNavigator?.isOpen && projectNavigator.hostEl) { projectNavigator.hide(); return true; }
   if (notesOpen && $('notes-panel').contains(document.activeElement)) { setNotesOpen(false); return true; }
+  if (pageTakesEscape(event)) return true;
   closeReader();
   return true;
 }
@@ -2280,7 +2303,7 @@ $('active-reader').addEventListener('load', () => {
   // Key events inside a frame do not reach the surrounding dialog.
   try {
     $('active-reader').contentWindow.addEventListener('keydown', event => {
-      if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && event.keyCode!==229 && !event.repeat) { if(handleEscape(event))event.preventDefault(); }
+      if (!askingPage && event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && event.keyCode!==229 && !event.repeat) { if(handleEscape(event))event.preventDefault(); }
     });
   } catch {} // Independent cross-origin previews own their keyboard handling.
 });

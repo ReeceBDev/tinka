@@ -1,0 +1,71 @@
+// Escape pressed on Tinka's own bar is the opened page's first, and Tinka's when the page does nothing with it.
+import assert from 'node:assert/strict';
+import {mkdtemp,mkdir,readFile,rm,writeFile} from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {main} from '../cli.mjs';
+import {loadConfig} from '../lib/config.mjs';
+import {applyOperation} from '../lib/workspace.mjs';
+import {createAppServer,closeAppServer} from '../server.mjs';
+const {chromium}=await import(process.env.PLAYWRIGHT_MODULE?pathToFileURL(process.env.PLAYWRIGHT_MODULE).href:'playwright');
+const fixture=await mkdtemp(path.join(os.tmpdir(),'tinka-escape-'));let server,browser,failed=0;
+try {
+  const boards=path.join(fixture,'boards'),assets=path.join(boards,'assets'),file=path.join(fixture,'local/config.json');await mkdir(assets,{recursive:true});
+  await writeFile(path.join(assets,'peek.html'),`<!doctype html><button id="open" onclick="peek.hidden=false">Topic</button><div id="peek" hidden>Peek</div><script>addEventListener('keydown',e=>{if(e.key==='Escape'&&!peek.hidden){peek.hidden=true;e.preventDefault();}})</script>`);
+  await writeFile(path.join(assets,'framed.html'),(await readFile(path.join(assets,'peek.html'),'utf8')).replace('<script>','<iframe srcdoc="Inside"></iframe><script>'));
+  await writeFile(path.join(assets,'slow.html'),(await readFile(path.join(assets,'peek.html'),'utf8')).replace('<script>','<img src="late.png" alt=""><script>'));
+  await writeFile(path.join(assets,'plain.html'),'<!doctype html><button id="open">Nothing</button>');
+  await main(['init','--config',file,'--boards',boards,'--label','Escape']);const config=await loadConfig(file);
+  const op=(type,fields)=>applyOperation(config,{type,...fields});
+  await op('updateWorkspace',{patch:{resourceRoots:{assets:{path:'../assets'}}}});
+  await op('createBoard',{id:'esc',title:'Escape'});const ids={};let x=0;
+  for(const name of ['peek','plain','framed','slow'])ids[name]=(await op('createItem',{boardId:'esc',item:{title:name,content:{kind:'html',resource:{rootId:'assets',path:`${name}.html`}}},placement:{x:(x+=500),y:0,width:400,height:300}})).result.placementIds[0];
+  server=createAppServer(config);await new Promise(r=>server.listen(0,'127.0.0.1',r));const base=`http://127.0.0.1:${server.address().port}`;
+  browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_EXECUTABLE?{executablePath:process.env.CHROMIUM_EXECUTABLE}:{})});
+  const run=async(name,which,test)=>{
+    const page=await browser.newPage({viewport:{width:1280,height:900}});
+    try{
+      await page.route('**/late.png*',async route=>{await new Promise(r=>setTimeout(r,2500));await route.abort().catch(()=>{});});
+      await page.goto(`${base}/boards/esc/#items/${ids[which]}`,{waitUntil:'commit'});const dialog=page.locator('#reader-dialog');await dialog.waitFor();
+      let inner;
+      for(let i=0;i<80&&!inner;i++){
+        let frame=await (await page.$('#active-reader')).contentFrame();
+        for(const f of frame?[frame,...frame.childFrames()]:[])if(await f.locator('#open').isVisible().catch(()=>false))inner=f;
+        if(!inner)await page.waitForTimeout(80);
+      }
+      assert.ok(inner,'page open in the reader');if(which==='slow')await inner.locator('#open').dblclick({noWaitAfter:true});else{await page.waitForTimeout(500);await inner.locator('#open').click();}
+      await test({page,inner,dialog,peek:inner.locator('#peek'),esc:async()=>{await page.keyboard.press('Escape');await page.waitForTimeout(150);}});console.log(`ok   ${name}`);
+    }catch(e){failed++;console.log(`FAIL ${name}: ${e.message.split('\n').slice(0,3).join(' | ')}`);}
+    await page.close();
+  };
+  const zoomIn=p=>p.locator('#reader-dialog').getByRole('button',{name:/zoom in/i}).first().click();
+  await run('zoom click, then Escape is the page\'s','peek',async({page,dialog,peek,esc})=>{
+    await zoomIn(page);await zoomIn(page);await page.waitForTimeout(100);await esc();assert.equal(await peek.isVisible(),false,'peek closed');assert.equal(await dialog.isVisible(),true,'reader still open');
+    await esc();assert.equal(await dialog.isVisible(),false,'then the reader closes');
+  });
+  await run('the page was never touched after its peek opened by itself','peek',async({page,inner,dialog,peek,esc})=>{
+    await page.locator('#reader-stage').focus();await inner.evaluate(()=>{document.querySelector('#peek').hidden=false;});await esc();assert.equal(await peek.isVisible(),false);assert.equal(await dialog.isVisible(),true);await esc();assert.equal(await dialog.isVisible(),false);
+  });
+  await run('a page with a frame of its own is asked itself','framed',async({page,dialog,peek,esc})=>{
+    await zoomIn(page);await esc();assert.equal(await peek.isVisible(),false);assert.equal(await dialog.isVisible(),true);await esc();assert.equal(await dialog.isVisible(),false);
+  });
+  await run('a double-click before the page finished loading, Escape after','slow',async({page,dialog,peek,esc})=>{
+    assert.equal(await peek.isVisible(),true,'opened before the page finished loading');await page.waitForTimeout(3000);await esc();assert.equal(await peek.isVisible(),false,'peek closed');assert.equal(await dialog.isVisible(),true,'reader still open');
+  });
+  await run('a page that ignores Escape closes with one press','plain',async({page,dialog,esc})=>{await zoomIn(page);await esc();assert.equal(await dialog.isVisible(),false);});
+  await run('a menu closes first, then the peek, then the reader','peek',async({page,dialog,peek,esc})=>{
+    await page.locator('#reader-zoom-toggle').click();const menu=page.locator('#reader-zoom-menu');await menu.waitFor();await page.waitForTimeout(100);
+    await esc();assert.equal(await menu.isVisible(),false);assert.equal(await peek.isVisible(),true);await esc();assert.equal(await peek.isVisible(),false);assert.equal(await dialog.isVisible(),true);await esc();assert.equal(await dialog.isVisible(),false);
+  });
+  await run('Notes keeps typing and closes with Escape','peek',async({page,dialog,peek,esc})=>{
+    const note=page.locator('#reader-note');await page.locator('#notes-toggle').click();await note.waitFor();await note.click();await page.keyboard.type('Typed here');assert.match(await note.inputValue(),/Typed here/);
+    await esc();assert.equal(await note.isVisible(),false);assert.equal(await dialog.isVisible(),true);await esc();assert.equal(await peek.isVisible(),false);assert.equal(await dialog.isVisible(),true);
+  });
+  await run('Tab users keep their place','peek',async({page})=>{
+    await zoomIn(page);await page.evaluate(()=>document.querySelector('#reader-zoom-menu')?.previousElementSibling?.focus?.());
+    await page.locator('#reader-dialog button:visible').first().focus();await page.keyboard.press('Tab');const before=await page.evaluate(()=>document.activeElement.outerHTML.slice(0,80));
+    await page.waitForTimeout(150);assert.equal(await page.evaluate(()=>document.activeElement.outerHTML.slice(0,80)),before);assert.notEqual(await page.evaluate(()=>document.activeElement.id),'active-reader');
+  });
+  console.log(failed?`${failed} failed`:'Reader Escape passed.');if(failed)process.exitCode=1;
+} finally {await browser?.close();if(server)await closeAppServer(server);await rm(fixture,{recursive:true,force:true});}
