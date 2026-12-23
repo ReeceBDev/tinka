@@ -66,6 +66,8 @@ a foreground `serve` in the sandbox; it stops when your command or turn ends.
 
 Always give the person the address start printed, with any returned `linkPath` added.
 If you could not check it from inside the sandbox, say so; never leave it out.
+If Tinka still runs inside the sandbox, say that the address can stop working, and
+give the command too.
 A later start outside the sandbox takes over a server that a sandbox started, normally
 on the same address.
 

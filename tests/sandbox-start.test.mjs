@@ -98,11 +98,18 @@ test('an unproven or reused PID is never stopped or reused, with or without ps',
     await writeFile(runtimePaths(config).pid,JSON.stringify(record));
     assert.equal(await processOwnership(record,config),'unknown');
     await assert.rejects(run('stop',ours),error=>/ownership could not be validated/.test(error.stderr)&&error.stderr.includes(terminalCommand(config,'stop')));
-    await assert.rejects(run('start',ours),error=>/^This project's Tinka is not running: nothing answers for it\./.test(error.stderr)&&!/https?:\/\//.test(error.stderr)&&error.stderr.trim().endsWith(terminalCommand(config)));
+    await assert.rejects(run('start',ours),error=>error.stderr.startsWith(port===config.port?"This project's Tinka is not running: nothing answers at its last address.":"Nothing at its last address could be confirmed as this project's Tinka, so it is probably not running.")&&!/https?:\/\//.test(error.stderr)&&error.stderr.trim().endsWith(terminalCommand(config)));
     for(const command of ['stop','start'])await assert.rejects(run(command,ours,{env:allowed}),/could not be validated|unverified/);
     assert(alive(pid));assert(alive(neighbour.pid));
     assert.deepEqual(JSON.parse(await readFile(runtimePaths(config).pid,'utf8')),record);
   }
+  // A Tinka from before 1.24 says who it is but cannot prove it: its address is given, it is not changed.
+  const older=http.createServer((_req,res)=>{res.setHeader('content-type','application/json');res.end(JSON.stringify({app:'board-room',configPath:config.configPath,boardsRoot:config.boardsRoot,projectLabel:config.projectLabel}));});
+  await new Promise(resolve=>older.listen(0,'127.0.0.1',resolve));t.after(()=>older.close());
+  const url=`http://127.0.0.1:${older.address().port}/`;
+  await writeFile(runtimePaths(config).pid,JSON.stringify({pid,configPath:config.configPath,appPath:app,token:randomUUID(),state:'ready',mode:'managed',port:older.address().port,url,version:'1.23.0'}));
+  await assert.rejects(run('start',ours),error=>error.stderr.startsWith(`This project's Tinka answers on ${url}\nGive this address to the person.`)&&/May I start Tinka/.test(error.stderr));
+  assert(alive(pid));
   // The neighbour's own token at the wrong PID, or a wrong token at its PID, prove nothing.
   const at=await loadConfig(other);
   assert.equal(await processOwnership(neighbour,at),'ours');
@@ -193,7 +200,7 @@ test('a command that needs the running Tinka asks to be run again itself outside
   assert.equal(created.linkPath,'/boards/plan/');
   await run('start',file,{env:allowed});
   // As with the network refused: ps cannot look and the server cannot be asked.
-  const mute=path.join(root,'refuse-fetch.mjs');await writeFile(mute,"globalThis.fetch=async()=>{throw new TypeError('fetch failed');};\n");
+  const mute=path.join(root,'refuse-fetch.mjs');await writeFile(mute,"globalThis.fetch=async()=>{throw new TypeError('fetch failed',{cause:Object.assign(new Error('connect EPERM'),{code:'EPERM'})});};\n");
   const {url}=await readRuntime(await loadConfig(file));let advice;
   await assert.rejects(exec(process.execPath,[cli,'link','plan','--config',file],{env:{...process.env,NODE_OPTIONS:`--import=${mute}`}}),error=>{advice=error.stderr;assert.equal(advice.split('\n')[0],`Last known address, not checked just now: ${url}`);assert.doesNotMatch(advice,/ start --config/);assert.match(advice,/"May I ask the running Tinka for this\?"/);return true;});
   assert.match((await runAdvice(advice)).stdout,/\/boards\/plan\//);

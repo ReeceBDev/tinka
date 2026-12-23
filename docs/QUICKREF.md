@@ -24,6 +24,8 @@ a foreground `serve` in the sandbox; it stops when your command or turn ends.
 
 Always give the person the address start printed, with any returned `linkPath` added.
 If you could not check it from inside the sandbox, say so; never leave it out.
+If Tinka still runs inside the sandbox, say that the address can stop working, and
+give the command too.
 
 If `node` fails or prints nothing, use the full path of a v22+ one:
 `find ~/.nvm /opt/homebrew/bin /usr/local/bin -path '*bin/node'`.
