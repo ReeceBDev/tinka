@@ -1037,8 +1037,11 @@ graph or resource writes. Invalid HTTP(S) URLs, credentials or malformed input
 return 400; blocked or unavailable targets return 200 with a readable original-URL
 or domain fallback. Fetching is limited to the explicitly supplied URL: public DNS
 is validated and the connection is pinned for every hop, with at most three
-redirects per document, six seconds total including DNS, 512 KiB HTML and 128 KiB
-oEmbed bounds. No cookies, authentication or HTML execution is used. An optional
+redirects per document, six seconds total including DNS, and a 128 KiB oEmbed
+bound. A page is read until its head has given a title and image, at most 512 KiB;
+a longer page is cut there, not refused. X posts and YouTube videos, shorts and
+playlists also ask that site's own public oEmbed address, sending only the pasted
+URL. No cookies, authentication or HTML execution is used. An optional
 image is a validated public HTTP(S) URL; images are not downloaded or proxied.
 Ordinary board and resource reads never fetch URLs.
 

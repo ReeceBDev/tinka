@@ -3,7 +3,8 @@ import {test} from 'node:test';
 import {mkdtemp,rm} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import {createLinkPreview,isPublicAddress} from '../lib/link-preview.mjs';
+import http from 'node:http';
+import {createLinkPreview,isPublicAddress,requestDocument} from '../lib/link-preview.mjs';
 import {main} from '../cli.mjs';
 import {loadConfig} from '../lib/config.mjs';
 import {listen,closeAppServer} from '../server.mjs';
@@ -78,8 +79,68 @@ test('private image/oEmbed metadata cannot initiate secondary private requests',
 });
 
 test('HTTP failure, wrong type, compressed or oversized bodies yield a plain fallback',async()=>{
-  const responses=[new Error('offline'),{status:401,headers:{'content-type':'text/html'},body:'<title>Login</title>'},{status:404,headers:{'content-type':'text/html'},body:'<title>Not found</title>'},{status:200,headers:{'content-type':'application/pdf'},body:'<title>PDF</title>'},{...html('<title>compressed</title>'),headers:{'content-type':'text/html','content-encoding':'gzip'}},html('x'.repeat(512*1024+1)),{...html('<title>too much</title>'),headers:{'content-type':'text/html','content-length':'999999'}}];
+  const responses=[new Error('offline'),{status:401,headers:{'content-type':'text/html'},body:'<title>Login</title>'},{status:404,headers:{'content-type':'text/html'},body:'<title>Not found</title>'},{status:200,headers:{'content-type':'application/pdf'},body:'<title>PDF</title>'},{...html('<title>compressed</title>'),headers:{'content-type':'text/html','content-encoding':'gzip'}},html('x'.repeat(512*1024+1))];
   for(const response of responses){const f=fixture({'https://example.com/a':response});assert.deepEqual(await createLinkPreview('https://example.com/a',f.options),{url:'https://example.com/a',title:'example.com/a',description:'',siteName:'example.com'});}
+});
+
+const LIMIT=512*1024,early='<head><title>Fallback</title><meta property="og:title" content="Early title"><meta property="og:description" content="Early words"><meta property="og:image" content="/early.png">';
+const preview={url:'https://example.com/big',title:'Early title',description:'Early words',siteName:'example.com',image:'https://example.com/early.png'};
+
+test('a page over the limit keeps the preview its first part names',async()=>{
+  const big=early+'</head>'+'x'.repeat(LIMIT);
+  for(const response of [html(big),{...html(big),headers:{'content-type':'text/html','content-length':String(big.length)}}]){
+    const f=fixture({'https://example.com/big':response});assert.deepEqual(await createLinkPreview('https://example.com/big',f.options),preview);
+  }
+  const without=fixture({'https://example.com/big':html('<title>Only a title</title>'+'x'.repeat(LIMIT)+'<meta property="og:image" content="/late.png">')});
+  const result=await createLinkPreview('https://example.com/big',without.options);assert.equal(result.title,'Only a title');assert.equal(result.image,undefined);
+});
+
+test('a cut in a tag, title, character, script or comment is never half used',async()=>{
+  const at=(before,cut)=>before+' '.repeat(LIMIT-Buffer.byteLength(before+cut))+cut;
+  for(const [cut,rest] of [['<meta property="og:image" content="https://example.com/ha','lf.png">'],['<meta property=og:image content=/ha','lf.png>'],['<script>const x=\'<meta property="og:image" content="/fake.png">',"'</script>"],['<!-- <meta property="og:image" content="/fake.png">','-->']]){
+    const f=fixture({'https://example.com/big':html(at('<title>Whole</title>',cut)+rest)});
+    const result=await createLinkPreview('https://example.com/big',f.options);assert.equal(result.title,'Whole',cut);assert.equal(result.image,undefined,cut);
+  }
+  // The limit falls inside the two bytes of é.
+  const start=' '.repeat(LIMIT-Buffer.byteLength('<title>Caf')-1)+'<title>Caf';
+  const f=fixture({'https://example.com/big':html(start+'é</title>')});assert.equal((await createLinkPreview('https://example.com/big',f.options)).title,'example.com/big');
+});
+
+test('oversized JSON is still refused',async()=>{
+  const page=html('<title>Page</title><link rel="alternate" type="application/json+oembed" href="/o.json">');
+  for(const extra of [json({title:'Big',pad:'x'.repeat(128*1024)}),{...json({title:'Big'}),headers:{'content-type':'application/json','content-length':'999999'}}]){
+    const f=fixture({'https://example.com/':page,'https://example.com/o.json':extra});assert.equal((await createLinkPreview('https://example.com/',f.options)).title,'Page');
+  }
+});
+
+test('YouTube addresses use its own oEmbed, others do not',async()=>{
+  const data={title:'A video',author_name:'A channel',provider_name:'YouTube',thumbnail_url:'https://i.ytimg.com/vi/abc/hqdefault.jpg',html:'<iframe></iframe>'};
+  for(const url of ['https://www.youtube.com/watch?v=abc','https://youtu.be/abc?t=4','https://youtube.com/shorts/abc','https://www.youtube.com/playlist?list=PL1']){
+    const endpoint=`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(url)}`,f=fixture({[endpoint]:json(data)});
+    assert.deepEqual(await createLinkPreview(url,f.options),{url,title:'A video',description:'',siteName:'YouTube',author:'A channel',image:data.thumbnail_url});
+    assert.deepEqual(f.calls.map(c=>c.url),[url,endpoint],'only the pasted address is sent, only to YouTube');
+  }
+  const url='https://www.youtube.com/watch?v=abc',endpoint=`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(url)}`;
+  const both=await createLinkPreview(url,fixture({[url]:html('<title>A video - YouTube</title><meta property="og:description" content="About it"><meta property="og:image" content="https://i.ytimg.com/vi/abc/maxresdefault.jpg">'),[endpoint]:json(data)}).options);
+  assert.equal(both.title,'A video');assert.equal(both.description,'About it');assert.equal(both.image,'https://i.ytimg.com/vi/abc/maxresdefault.jpg');
+  const gone=await createLinkPreview(url,fixture({[url]:html('<title> - YouTube</title><meta name="description" content="Enjoy the videos">')}).options);
+  assert.deepEqual(gone,{url,title:'www.youtube.com/watch',description:'',siteName:'www.youtube.com'});
+  for(const other of ['https://www.youtube.com/@channel','https://youtube.com.example.com/watch?v=abc','https://www.youtube.com/watch']){const f=fixture({});await createLinkPreview(other,f.options);assert.equal(f.calls.length,1,other);}
+});
+
+test('reading stops at a complete head or at the limit and closes the connection',async t=>{
+  let sent=0,closed;const server=http.createServer((request,response)=>{
+    sent=0;closed=new Promise(resolve=>response.once('close',resolve));
+    response.writeHead(200,{'content-type':request.url==='/json'?'application/json':'text/html','content-length':String(64*1024*1024)});
+    // A head end inside a script does not count; the real one is split over two pieces.
+    if(request.url==='/head'){response.write('<script>"</head>"</script>'+early+'</he');response.write('ad><body>');}
+    const more=()=>{while(!response.destroyed&&sent<64*1024*1024){sent+=65536;if(!response.write('x'.repeat(65536)))return void response.once('drain',more);}};more();
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>{server.closeAllConnections();server.close();});
+  const read=(route,kind='html')=>requestDocument(new URL(`http://127.0.0.1:${server.address().port}${route}`),{address:'127.0.0.1',family:4,signal:AbortSignal.timeout(5000),maxBytes:LIMIT,kind});
+  const head=await read('/head');assert(head.body.includes('early.png'));assert(Buffer.byteLength(head.body)<LIMIT);await closed;assert(sent<64*1024*1024);
+  const whole=await read('/none');assert.equal(Buffer.byteLength(whole.body),LIMIT);await closed;assert(sent<64*1024*1024);
+  await assert.rejects(read('/json','json'),/Unsupported/);
 });
 
 test('total deadline covers hanging DNS and transport, aborts active work',async()=>{
