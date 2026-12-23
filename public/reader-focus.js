@@ -61,29 +61,32 @@ export function keepTinkaFocus({ dialog, frame, stage }) {
   const later = () => setTimeout(reclaim, 0);
   const release = () => { hold = false; };
 
-  let page = null; // The window inside the content that had the keyboard when the bar was pressed.
+  let page = null; // Where in the content the keyboard was when the bar was pressed: {win, element}.
   let returned = false;
   const pageWithKeys = () => {
     if (document.activeElement !== frame) return null;
     let element = frame, win = null;
+    // Down to the field being typed in, which gets its caret back too.
     while (element?.tagName === 'IFRAME') {
       try { if (!element.contentDocument) return null; win = element.contentWindow; element = win.document.activeElement; } catch { return null; }
     }
-    return win;
+    return { win, element };
   };
   const FIELD = 'input:not([type=range],[type=checkbox],[type=radio]),textarea,select,[contenteditable]:not([contenteditable="false"])';
   addEventListener('pointerdown', event => {
     returned = false;
-    page = dialog.open && dialog.contains(event.target) ? pageWithKeys() : null;
+    // Tinka's empty canvas is no bar: a click there means Tinka, whose plain ← / → then step.
+    page = dialog.open && dialog.contains(event.target) && !stage.contains(event.target) ? pageWithKeys() : null;
   }, true);
   addEventListener('keydown', () => { page = null; }, true);
   addEventListener('click', event => {
     if (!event.detail || !page) return;
     setTimeout(() => {
-      const win = page; page = null;
+      const { win, element } = page || {}; page = null;
       if (!win || win.closed || !dialog.open || document.activeElement === frame || document.activeElement?.matches(FIELD) ||
         document.querySelector('dialog.workspace-dialog[open]') || api.busy()) return;
       release(); returned = true; win.focus();
+      if (element?.isConnected && element !== win.document.body && win.document.activeElement !== element) element.focus({ preventScroll: true });
     }, 0);
   });
   const arm = () => { if (dialog.open && document.activeElement !== frame) hold = true; };

@@ -69,6 +69,17 @@ try {
     const bar=await page.locator('#reader-dialog header').first().boundingBox();await page.mouse.click(bar.x+bar.width/2,bar.y+bar.height/2);await press();assert.equal(await undos(),2,'after the empty bar');
     await page.locator('#reader-zoom-toggle').click();await press();assert.equal(await undos(),2,'a menu keeps the keyboard');
   });
+  await run('after a click on the bar a field in the page has its caret back','peek',async({page,inner})=>{
+    await inner.evaluate(()=>document.body.append(Object.assign(document.createElement('textarea'),{id:'field'})));await inner.locator('#field').click();await page.keyboard.type('one');
+    await zoomIn(page);await page.waitForTimeout(150);await page.keyboard.type(' two');assert.equal(await inner.locator('#field').inputValue(),'one two');
+  });
+  await run('a click on the empty canvas keeps the keys with Tinka','peek',async({page})=>{
+    const stage=await page.locator('#reader-stage').boundingBox(),content=await page.locator('#active-reader').boundingBox();
+    const point=content.x-stage.x>20?{x:stage.x+8,y:stage.y+stage.height/2}:stage.x+stage.width-content.x-content.width>20?{x:stage.x+stage.width-8,y:stage.y+stage.height/2}:null;
+    if(!point){await page.evaluate(()=>{const frame=document.querySelector('#active-reader');frame.style.marginLeft='120px';});}
+    await page.mouse.click(point?.x??stage.x+20,point?.y??stage.y+stage.height/2);await page.waitForTimeout(150);
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'reader-stage');
+  });
   await run('Tab users keep their place','peek',async({page})=>{
     await zoomIn(page);await page.evaluate(()=>document.querySelector('#reader-zoom-menu')?.previousElementSibling?.focus?.());
     await page.locator('#reader-dialog button:visible').first().focus();await page.keyboard.press('Tab');const before=await page.evaluate(()=>document.activeElement.outerHTML.slice(0,80));
