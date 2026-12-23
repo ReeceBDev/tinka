@@ -16,7 +16,8 @@ import {createHash} from 'node:crypto';
 
 const robin={id:'robin',label:'Robin',kind:'human'},agent={id:'design-agent',label:'Design agent',kind:'agent'};
 async function fixture(t,{documents=0,threadsPer=0}={}){
-  const root=await mkdtemp(path.join(os.tmpdir(),'tinka-comments-live-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  // Hooks run in the order they were added: what still writes to the folder stops before it goes.
+  const stops=[],root=await mkdtemp(path.join(os.tmpdir(),'tinka-comments-live-'));t.after(async()=>{for(const stop of stops)await stop();await rm(root,{recursive:true,force:true});});
   const configPath=path.join(root,'local','config.json');await mkdir(path.join(root,'boards'));await mkdir(path.join(root,'docs'));
   await main(['init','--config',configPath,'--boards',path.join(root,'boards'),'--label','Live fixture']);
   const config=await loadConfig(configPath),op=operation=>applyOperation(config,operation);
@@ -35,7 +36,7 @@ async function fixture(t,{documents=0,threadsPer=0}={}){
     await op({type:'addHighlight',itemId:doc.itemId,author:robin,anchor:anchorText});
     for(let j=0;j<threadsPer;j++)await op({type:'addComment',boardId:'landing',itemId:doc.itemId,author:robin,body:`Note ${j} on doc ${i}`,anchor:anchorText});
   }
-  return {root,config,configPath,op,itemId:item.itemId,placementId,docs};
+  return {root,stops,config,configPath,op,itemId:item.itemId,placementId,docs};
 }
 async function tree(directory){
   const entries=[];
@@ -110,7 +111,7 @@ test('a person re-pins a detached comment onto a new target, with history',async
 });
 
 test('inbox --watch waits on the server without polling, and the board sees the agent watching',async t=>{
-  const f=await fixture(t),server=await listen(f.config,{port:0});t.after(()=>closeAppServer(server));
+  const f=await fixture(t),server=await listen(f.config,{port:0});f.stops.push(()=>closeAppServer(server));
   const base=`http://127.0.0.1:${server.address().port}/`;
   assert.deepEqual(await (await fetch(base+'api/agents')).json(),{watching:[]});
   // The board's event stream reports presence on connect and when it changes.

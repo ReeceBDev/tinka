@@ -1,6 +1,6 @@
 // Typing in a comment card while the server is still answering. Every case holds the server's
 // answer, types, and lets it go: words typed meanwhile stay, with their references, saved draft and
-// caret, and only what was sent is cleared. A message being edited outlives the thread's own
+// caret, and only what was sent is cleared. When the answer is lost, trying again leaves one copy. A message being edited outlives the thread's own
 // buttons. Isolated fixture, headless, port 0; a fresh board per case.
 // ONLY=regex runs the matching cases and SHARD=1/3 every third one. QUIET=ms (for a build expected to
 // fail) gives up on a wait once the page has asked the server for nothing for that long.
@@ -41,6 +41,8 @@ async function run(name,body,{width=1280,height=800}={}){
     // A thread by the person, made on the server, with its card open and the reply box focused.
     start:async(text='A thread')=>{const threadId=(await op('addComment',{boardId:id,anchor:{kind:'point',placementId:poster.placementIds[0],x:20,y:20,relative:{x:.1,y:.1}},author:await t.me(),to:{kind:'agent'},body:text})).threadId;await t.open(threadId);return threadId;},
     open:async threadId=>{await page.evaluate(threadId=>{location.hash='';location.hash=`#comments/${threadId}`;},threadId);await page.locator(`.ct-card[data-comment-card="${threadId}"] .ct-state`).waitFor();await until('focus in the reply box',async()=>(await t.box()).focused);},
+    // The address still names the thread, so the page opens its card by itself; opening it again would replace it.
+    reload:async()=>{await page.reload();await card.locator('.ct-state').waitFor();await until('focus in the reply box',async()=>(await t.box()).focused);},
     ref:async name=>{await keys.type(`@${name}`);await page.locator('.cref-picker').waitFor();await keys.press('Enter');},
     send:()=>phone?card.locator('[data-act=post]').click():keys.press(`${MOD}+Enter`),
     act:name=>card.locator(`[data-act=${name}]`).first().evaluate(el=>{el.focus();el.click();}),
@@ -48,16 +50,22 @@ async function run(name,body,{width=1280,height=800}={}){
     closeCard:async()=>{await keys.press('Escape');await until('closed',async()=>await card.count()===0);},
     // Starts one thread read (an agent's reply asks for it) and holds it; later reads go through.
     holdRead:async threadId=>{let go,held=0;const gate=new Promise(r=>{go=r;});await page.route('**/api/feedback?threadId*',async r=>{if(!held++)await gate;await r.continue().catch(()=>{});});await op('replyComment',{threadId,author:AGENT,body:'Meanwhile.'});await until('a read to start',()=>held);return go;},
-    // Holds each write until go(). `how`: "before" the server has it, "after" it is saved, or a failure.
+    // Holds each write until go(). `how`: "before" the server has it, "after" it is saved, or a failure:
+    // "refused", "offline" (never arrives; h.late() lets it arrive after all) or "lost" (saved, the answer is not).
     // go() waits until the held write has been answered: a route removed earlier would let it through.
     hold:async(how='before')=>{let go,open=false;const gate=new Promise(r=>{go=r;}),running=[],h={count:0,go:async()=>{open=true;go();await Promise.all(running);}};
       const answer=async r=>{const saved=how==='after'||how==='lost'?await r.fetch():null;
         // Another writer came first and the page has not heard yet: nothing was saved, and the page sends it again.
         if(saved?.status()===409&&/WORKSPACE_REVISION_CHANGED/.test(await saved.text()))return r.fulfill({response:saved});
-        h.count++;h.ready=true;await gate;
+        h.count++;h.body=JSON.parse(r.request().postData());h.ready=true;await gate;
         if(how==='refused')return r.fulfill({status:400,contentType:'application/json',body:'{"error":"Refused for the test."}'});
         if(how==='offline'||how==='lost')return r.abort();return saved?r.fulfill({response:saved}):r.continue();};
-      await page.route('**/api/operations',r=>{if(open||!/Comment/.test(r.request().postData()||''))return r.fallback();const done=answer(r).catch(e=>{if(!page.isClosed()&&!h.leaving)errors.push(`held write: ${e.message.split('\n')[0]}`);});running.push(done);return done;});h.sent=()=>until('the write to leave',()=>h.ready);return h;},
+      await page.route('**/api/operations',r=>{if(open||!/Comment/.test(r.request().postData()||''))return r.fallback();const done=answer(r).catch(e=>{if(!page.isClosed()&&!h.leaving)errors.push(`held write: ${e.message.split('\n')[0]}`);});running.push(done);return done;});h.sent=()=>until('the write to leave',()=>h.ready);h.late=()=>{const {expectedRevision,...body}=h.body;return applyOperation(config,body).then(()=>'saved',e=>e.message);};return h;},
+    // No thread can be read until the returned function is called.
+    deaf:async()=>{let on=true;await page.route('**/api/feedback?threadId*',r=>on?r.abort():r.fallback());return ()=>{on=false;};},
+    // Sends what is in the box; the answer is lost, and so is every look at the thread until this returns.
+    lose:async(how='lost')=>{const hear=await t.deaf(),h=await t.hold(how);await t.send();await h.sent();await h.go();await until('the failure',async()=>/fetch/i.test(await t.note()));await page.waitForTimeout(1900);hear();return h;},
+    again:async()=>{if(phone)await reply.evaluate(el=>el.focus());},
   };
   try{
     await page.goto(`http://127.0.0.1:${port}/boards/${id}/`);await page.locator('.workspace-card').first().waitFor();await page.waitForSelector('.comment-pins',{state:'attached'});await page.waitForTimeout(500);
@@ -144,7 +152,7 @@ try{
   });
   add('the page reloaded while sending: what arrived is not offered again',async t=>{
     const id=await t.start();await t.page.keyboard.type('Arrived');const h=await t.hold('after');await t.page.route('**/api/feedback?threadId*',r=>r.abort());await t.send();await h.sent();await t.page.keyboard.type(' then this');await t.page.unroute('**/api/feedback?threadId*');h.leaving=true;
-    await t.page.reload();await h.go();await t.page.locator('.workspace-card').first().waitFor();await t.page.waitForTimeout(500);await t.open(id);assert.equal((await t.box()).text,'then this');assert.equal((await thread(id)).replies.length,1);
+    await Promise.all([t.reload(),h.go()]);assert.equal((await t.box()).text,'then this');assert.equal((await thread(id)).replies.length,1);
   });
   add('a reply sent, and words typed, while a message is being edited leave the edit open',async t=>{
     const id=await t.start('Root');await t.act('edit');await t.edit.waitFor();await t.page.keyboard.type(' half done');await t.reply.click();await t.page.keyboard.type('A reply');await t.send();await until('posted',async()=>await t.msgs()===2);await t.page.waitForTimeout(200);
@@ -197,6 +205,95 @@ try{
     const id=await t.start('Root');await t.act('edit');await t.edit.waitFor();await t.page.keyboard.type(' see ');await t.ref('seco');const h=await t.hold();await t.page.keyboard.press(`${MOD}+Enter`);await h.sent();await t.page.keyboard.type('twice');await h.go();
     await until('the first save',async()=>/^Root see @.*Second$/.test((await thread(id)).body));await until('the card says so',async()=>/not saved yet/.test(await t.note()));await t.page.keyboard.press(`${MOD}+Enter`);
     await until('the second save',async()=>/^Root see @.*Second twice$/.test((await thread(id)).body));await until('the edit closed',async()=>await t.edit.count()===0);assert.equal((await thread(id)).refs.length,1);
+  });
+  const bodies=async id=>(await thread(id)).replies.map(r=>r.body);
+  for(const size of [{},{width:390,height:780}]){
+    const at=size.width?'phone':'desktop';
+    add(`${at}: a card opened with saved words puts the caret after them`,async t=>{
+      const id=await t.start();let box=await t.box();assert.deepEqual([box.text,box.before,box.focused],['','',true]);
+      await t.page.keyboard.type('Saved');for(let i=0;i<12;i++){await t.page.keyboard.press('Enter');await t.page.keyboard.type('line');}await t.page.keyboard.type(' ');await t.ref('seco');await t.closeCard();await t.open(id);
+      box=await t.box();assert.equal(box.focused,true);assert.equal(box.before,box.text);assert.equal(await t.reply.evaluate(el=>el.scrollTop+el.clientHeight>=el.scrollHeight-2),true,'the end is in view');
+      await t.page.keyboard.type(' X');assert.match((await t.box()).text,/^Saved.*Second X$/s);await t.closeCard();
+      await t.compose('A new one');await t.closeCard();await t.compose('!');box=await t.box();assert.equal(box.text,'A new one!');assert.equal(box.before,box.text);
+    },size);
+    add(`${at}: the answer to a reply is lost: sending again leaves one copy, and added words post on their own`,async t=>{
+      const id=await t.start();await t.page.keyboard.type('Like ');await t.ref('post');await t.lose();assert.equal((await thread(id)).replies.length,1,'it had arrived');
+      await t.send();await until('an empty box',async()=>(await t.box()).text==='');await t.page.waitForTimeout(300);assert.equal((await thread(id)).replies.length,1);assert.equal(await t.note(),'');assert.equal(await t.msgs(),2);assert.deepEqual(await t.drafts(),{});
+      await t.again();await t.page.keyboard.type('Second one');await t.lose();await t.again();await t.page.keyboard.type(' and ');await t.ref('seco');await t.page.keyboard.type('more');await t.send();
+      await until('the added words',async()=>(await thread(id)).replies.length===3);await until('an empty box',async()=>(await t.box()).text==='');await t.page.waitForTimeout(300);const all=await bodies(id);assert.equal(all.length,3);assert.equal(all[1],'Second one');assert.match(all[2],/^and @.*Second more$/);assert.equal((await thread(id)).replies[2].refs.length,1);
+    },size);
+    add(`${at}: the answer to a new comment is lost: sending again ends on its thread, with one copy`,async t=>{
+      await t.compose('First words');await t.lose();const [made]=await threads(t.id);assert.equal(await t.card.getAttribute('data-comment-card'),'new');
+      await t.again();await t.page.keyboard.type(' then more');await t.send();await t.card.locator('.ct-state').waitFor();await until('the added words',async()=>(await bodies(made.id)).length===1);await t.page.waitForTimeout(300);
+      assert.equal((await threads(t.id)).length,1);assert.equal(made.body,'First words');assert.deepEqual(await bodies(made.id),['then more']);assert.equal(await t.card.getAttribute('data-comment-card'),made.id);assert.equal(await t.msgs(),2);assert.equal((await t.box()).text,'');assert.deepEqual(await t.drafts(),{});assert.equal(await t.card.locator('.ct-for-agent').count(),0);
+    },size);
+    add(`${at}: the answer is lost and the card closed, or the page reloaded: still one copy`,async t=>{
+      const id=await t.start();
+      for(const [n,leave] of [[1,async()=>{await t.closeCard();await t.open(id);}],[2,()=>t.reload()]]){
+        await t.again();await t.page.keyboard.type(`Reply ${n}`);await t.lose();await t.again();await t.page.keyboard.type(' more');await leave();assert.equal((await t.box()).text,'more');await t.send();await until('the rest',async()=>(await bodies(id)).length===n*2);await until('an empty box',async()=>(await t.box()).text==='');
+      }
+      await t.page.waitForTimeout(300);assert.deepEqual(await bodies(id),['Reply 1','more','Reply 2','more']);
+    },size);
+    add(`${at}: a new comment whose answer is lost, opened again at the same place: its thread, once`,async t=>{
+      const again=async(n,text)=>{assert.equal((await t.box()).text,'and more!');assert.equal(await t.card.getAttribute('data-comment-card'),(await threads(t.id)).find(x=>x.body===text).id);await t.send();
+        const all=await until('a reply on it',async()=>{const all=await threads(t.id);return all.find(x=>x.body===text).replies.length&&all;});assert.equal(all.length,n);assert.deepEqual(all.find(x=>x.body===text).replies.map(r=>r.body),['and more!']);await until('an empty box',async()=>(await t.box()).text==='');await t.closeCard();};
+      // Its pin is there: the click opens the thread.
+      await t.compose('Pinned');await t.lose();await t.again();await t.page.keyboard.type(' and more');await t.closeCard();await t.page.locator('[data-comment-pin]').first().waitFor();await t.compose('!');await t.card.locator('.ct-state').waitFor();await again(1,'Pinned');
+      // The click misses the pin after a reload: the new-comment card opens with its words, then turns into the thread.
+      const second=t.page.locator('.workspace-card').filter({hasText:'Second'});t.poster.placementIds[0]=await second.getAttribute('data-placement');
+      await t.compose('Missed');await t.lose();await t.again();await t.page.keyboard.type(' and more');await t.page.reload();await second.waitFor();await t.page.waitForTimeout(900);await t.page.addStyleTag({content:'.comment-pins *{pointer-events:none!important}'});
+      await t.compose('!');await t.card.locator('.ct-state').waitFor();await again(2,'Missed');
+    },size);
+  }
+  add('the answer is lost but the thread can be read: the card finds the message by itself',async t=>{
+    await t.compose('Found');let h=await t.hold('lost');await t.send();await h.sent();await t.page.keyboard.type(' later');await h.go();await t.card.locator('.ct-state').waitFor();const [made]=await threads(t.id);let box=await t.box();assert.equal(box.text,'later');assert.equal(box.before,'later');assert.equal(await t.note(),'');
+    h=await t.hold('lost');await t.send();await h.sent();await h.go();await until('an empty box',async()=>(await t.box()).text==='');assert.deepEqual(await bodies(made.id),['later']);assert.equal((await threads(t.id)).length,1);
+  });
+  add('the answer is lost and the words changed: the changed words are posted, not dropped',async t=>{
+    const id=await t.start();await t.page.keyboard.type('Make it blue');await t.lose();for(let i=0;i<4;i++)await t.page.keyboard.press('Backspace');await t.page.keyboard.type('green');await t.send();await until('the changed words',async()=>(await bodies(id)).length===2);await until('an empty box',async()=>(await t.box()).text==='');await t.page.waitForTimeout(300);assert.deepEqual(await bodies(id),['Make it blue','Make it green']);
+    // Taken apart and put back together, it is the same message.
+    await t.page.keyboard.type('Same');await t.lose();await t.page.keyboard.press('Backspace');await t.page.keyboard.type('e');await t.send();await until('an empty box',async()=>(await t.box()).text==='');await t.page.waitForTimeout(300);assert.deepEqual(await bodies(id),['Make it blue','Make it green','Same']);
+  });
+  add('a send still on its way when it is sent again: one copy, whichever comes first',async t=>{
+    const id=await t.start();await t.page.keyboard.type('Slow');let h=await t.lose('offline');assert.equal((await bodies(id)).length,0);await t.page.keyboard.type(' one');await t.send();await until('posted',async()=>(await bodies(id)).length===1);await until('an empty box',async()=>(await t.box()).text==='');
+    assert.match(await h.late(),/already exists/);assert.deepEqual(await bodies(id),['Slow one']);
+    await t.page.keyboard.type('Slow');h=await t.lose('offline');const second=await t.hold();await t.page.keyboard.type(' two');await t.send();await second.sent();assert.equal(await h.late(),'saved');await second.go();await until('the rest',async()=>(await bodies(id)).length===3);await until('an empty box',async()=>(await t.box()).text==='');await t.page.waitForTimeout(300);assert.deepEqual(await bodies(id),['Slow one','Slow','two']);
+  });
+  add('a new comment still on its way when it is sent again: one thread',async t=>{
+    await t.compose('Slow');const h=await t.lose('offline');await t.send();await t.card.locator('.ct-state').waitFor();assert.match(await h.late(),/already exists/);assert.deepEqual((await threads(t.id)).map(x=>x.body),['Slow']);
+  });
+  add('the answer is lost twice: still one copy',async t=>{
+    const id=await t.start();await t.page.keyboard.type('Once');await t.lose();await t.page.keyboard.type(' more');await t.lose();assert.equal((await t.box()).text,'Once more');await t.send();await until('an empty box',async()=>(await t.box()).text==='');await t.page.waitForTimeout(300);assert.deepEqual(await bodies(id),['Once','more']);
+  });
+  add('the answer is lost and the message edited in another tab: no second copy, and added words stay',async t=>{
+    const id=await t.start();await t.page.keyboard.type('Teh words');await t.lose();const [made]=(await thread(id)).replies,hear=await t.deaf();await op('editComment',{threadId:id,messageId:made.id,actor:made.author,body:'The words'});await t.page.waitForTimeout(2200);await t.page.keyboard.type(' more');hear();await t.send();
+    await until('the rest',async()=>(await bodies(id)).length===2);await until('an empty box',async()=>(await t.box()).text==='');await t.page.waitForTimeout(300);assert.deepEqual(await bodies(id),['The words','more']);
+  });
+  add('the answer to a new comment is lost and it is deleted in another tab: not posted again',async t=>{
+    await t.compose('Gone');await t.lose();const [made]=await threads(t.id),hear=await t.deaf();await op('deleteComment',{threadId:made.id,actor:made.author});await t.page.waitForTimeout(2200);hear();await t.send();
+    await t.card.locator('.ct-gone').waitFor();assert.equal((await t.box()).text,'');assert.equal((await threads(t.id)).length,0);assert.equal(await t.card.getAttribute('data-comment-card'),made.id);
+  });
+  for(const [what,change] of [['edited',{type:'editComment',body:'Other words'}],['deleted',{type:'deleteComment'}]]){
+    add(`the answer is lost, the card closed or the page reloaded, and the reply ${what} in another tab: not offered again`,async t=>{
+      const id=await t.start();
+      for(const [n,back] of [[1,()=>t.open(id)],[2,()=>t.reload()]]){
+        await t.page.keyboard.type(`Reply ${n}`);await t.lose();await t.page.keyboard.type(' more');if(n===1)await t.closeCard();else await t.deaf();
+        const made=(await thread(id)).replies.at(-1),{type,...rest}=change;await op(type,{threadId:id,messageId:made.id,actor:made.author,...rest});await t.page.waitForTimeout(400);
+        if(n===2)await t.page.unroute('**/api/feedback?threadId*');await back();assert.equal((await t.box()).text,'more');await t.send();await until('the rest',async()=>(await bodies(id)).length===n*2);await until('an empty box',async()=>(await t.box()).text==='');
+      }
+      await t.page.waitForTimeout(300);const left=what==='edited'?'Other words':'';assert.deepEqual(await bodies(id),[left,'more',left,'more']);
+    });
+    add(`the answer to a new comment is lost, the card closed, and it is ${what} in another tab: its thread does not offer it again`,async t=>{
+      await t.compose('First words');await t.lose();await t.page.keyboard.type(' more');await t.closeCard();const [made]=await threads(t.id);
+      // A deleted comment keeps its thread, and its pin, while it has a reply.
+      await op('replyComment',{threadId:made.id,author:AGENT,body:'Seen.'});const {type,...rest}=change;await op(type,{threadId:made.id,actor:made.author,...rest});
+      await t.open(made.id);assert.equal((await t.box()).text,'more');await t.send();await until('the rest',async()=>(await bodies(made.id)).length===2);await until('an empty box',async()=>(await t.box()).text==='');await t.page.waitForTimeout(300);assert.deepEqual(await bodies(made.id),['Seen.','more']);assert.equal((await threads(t.id)).length,1);
+    });
+  }
+  add('a draft saved by Tinka 1.21 while it was sending is still understood',async t=>{
+    const id=await t.start();await t.page.keyboard.type('Old words');await t.lose();await t.page.keyboard.type(' more');await t.closeCard();
+    await t.page.evaluate(()=>{const key=Object.keys(sessionStorage).find(k=>k.endsWith('/comment-card-drafts')),all=JSON.parse(sessionStorage.getItem(key));for(const d of Object.values(all))d.sending={id:d.sending.id,text:'Old words'};sessionStorage.setItem(key,JSON.stringify(all));});
+    await t.open(id);assert.equal((await t.box()).text,'more');
   });
   const only=process.env.ONLY;
   const [part,parts]=(process.env.SHARD||'1/1').split('/').map(Number);
