@@ -16,6 +16,11 @@ project's `configPath`, `boardsRoot` and `projectLabel`. If start moved to a new
 port, tell the user. Never stop or reconfigure another instance. Offer an
 announced update in one sentence; never set `update policy auto` without consent.
 
+If start says it ran inside a sandbox, or that a sandbox refused something, do not
+share the address yet. Run the command it names outside the sandbox: ask for
+permission, or ask the person to run it in their own terminal. Never answer with a
+foreground `serve` in the sandbox; it stops when your command or turn ends.
+
 If `node` fails or prints nothing, use the full path of a v22+ one:
 `find ~/.nvm /opt/homebrew/bin /usr/local/bin -path '*bin/node'`.
 

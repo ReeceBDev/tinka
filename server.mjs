@@ -25,6 +25,7 @@ import {wantsReturnMark,injectReturnMark,resourcePlaces} from './lib/return-mark
 import {createUpdateService} from './lib/update-browser.mjs';
 import {createInboxWaiter} from './lib/inbox-wait.mjs';
 import {createPictureService,pictureFile,picturesRoot} from './lib/pictures.mjs';
+import {runtimeProof} from './lib/runtime.mjs';
 
 const appRoot=path.dirname(fileURLToPath(import.meta.url));
 const publicRoot=path.join(appRoot,'public');
@@ -125,7 +126,7 @@ async function sendFile(req,res,root,relative,{url=null,cache='no-cache'}={}){
   createReadStream(file.path).on('error',()=>res.destroy()).pipe(res);
 }
 
-export function createAppServer(config,{updates=createUpdateService(config)}={}){
+export function createAppServer(config,{updates=createUpdateService(config),runtimeToken}={}){
   const live=new Map();
   // Board reads take the workspace lock. Boards build concurrently, but their
   // reads queue here, so they never crowd the lock against each other or writes.
@@ -163,7 +164,11 @@ export function createAppServer(config,{updates=createUpdateService(config)}={})
         const board=url.searchParams.get('board');if(board){if(!await loadGraphBoard(config,board,{versionStacks:false}))await boardDirectory(config.boardsRoot,board);}
         push.subscribe(req,res,board);return;
       }
-      if(pathname==='/api/health'&&method==='GET'){sendJson(res,200,{app:'board-room',version:VERSION,configPath:config.configPath,boardsRoot:config.boardsRoot,projectLabel:config.projectLabel,workspaceId:config.workspaceId,port:server.address().port,url:`http://127.0.0.1:${server.address().port}/`});return;}
+      if(pathname==='/api/health'&&method==='GET'){
+        const challenge=url.searchParams.get('challenge');
+        const proof=runtimeToken&&/^[0-9a-f-]{36}$/.test(challenge||'')?{proof:runtimeProof(runtimeToken,{challenge,configPath:config.configPath})}:{};
+        sendJson(res,200,{app:'board-room',version:VERSION,configPath:config.configPath,boardsRoot:config.boardsRoot,projectLabel:config.projectLabel,workspaceId:config.workspaceId,port:server.address().port,url:`http://127.0.0.1:${server.address().port}/`,...proof});return;
+      }
       if(pathname==='/api/config'&&method==='GET'){sendJson(res,200,publicConfig(config));return;}
       if(pathname==='/api/tools'&&method==='GET'){sendJson(res,200,listTools());return;}
       // This project's updates (lib/update-browser.mjs): a read-only state and
@@ -318,13 +323,13 @@ export function createAppServer(config,{updates=createUpdateService(config)}={})
 }
 export const SAME_PORT_RETRIES=40;
 export const SAME_PORT_RETRY_MS=50;
-export async function listen(config,{port=config.port,persist=false,samePortRetries=SAME_PORT_RETRIES,samePortRetryMs=SAME_PORT_RETRY_MS,updates}={}){
+export async function listen(config,{port=config.port,persist=false,samePortRetries=SAME_PORT_RETRIES,samePortRetryMs=SAME_PORT_RETRY_MS,updates,runtimeToken}={}){
   const automatic=persist&&config.portMode==='auto';
   const candidates=automatic?portCandidates(port):[port];
   for(const candidate of candidates){
     const maxAttempts=candidate===port?Math.max(1,1+samePortRetries):1;
     for(let attempt=0;attempt<maxAttempts;attempt++){
-      const server=createAppServer(config,updates?{updates}:{});
+      const server=createAppServer(config,{runtimeToken,...(updates?{updates}:{})});
       try{
         await new Promise((resolve,reject)=>{
           const failed=error=>{server.off('listening',ready);reject(error);};

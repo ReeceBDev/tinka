@@ -28,7 +28,7 @@ These public examples use sample content.
 
 ### Manual setup
 
-Tinka uses **Node.js 22 or newer**, has **no runtime npm dependencies**, and binds only to `127.0.0.1`. It answers only requests addressed to `127.0.0.1` or `localhost` at its own port, so a web page cannot reach it through a DNS name that resolves to this computer, and board links open only on this computer. Managed start/stop uses `ps`, so use macOS or Linux. The package is internally named `board-room` for compatibility with the original installer; the product is Tinka.
+Tinka uses **Node.js 22 or newer**, has **no runtime npm dependencies**, and binds only to `127.0.0.1`. It answers only requests addressed to `127.0.0.1` or `localhost` at its own port, so a web page cannot reach it through a DNS name that resolves to this computer, and board links open only on this computer. Managed start/stop is for macOS or Linux; it uses `ps` where the system allows it. The package is internally named `board-room` for compatibility with the original installer; the product is Tinka.
 
 No agent skill is required. Use a visible `tinka/` folder for project tooling and
 `design/boards/` for durable design work. Existing `.tinka` or external layouts
@@ -182,7 +182,7 @@ port cannot be verified, the saved change instead returns `linkPath` and
 `startCommand`: run that command, then use the actual URL it prints plus the
 relative path. Do not repeat the mutation just to obtain a link.
 
-Stop only this instance with `node /absolute/project/tinka/app/cli.mjs stop --config /absolute/project/tinka/local/config.json`. Use `serve` for a foreground process and Ctrl-C to stop it. PID and log files live beside the config. Managed stop checks the recorded PID, CLI path, config path, and unique process token before signaling anything.
+Stop only this instance with `node /absolute/project/tinka/app/cli.mjs stop --config /absolute/project/tinka/local/config.json`. Use `serve` for a foreground process and Ctrl-C to stop it. PID and log files live beside the config. Managed stop checks the recorded PID, CLI path, config path, and unique process token before signaling anything. Where `ps` cannot run, as in some agent sandboxes, the server proves its own identity instead; without proof nothing is stopped.
 
 ## Initialize the flexible workspace
 
