@@ -21,6 +21,7 @@ import {boardStepCommand, boardStepTarget, isSteppable} from './board-step.js';
 import {stepSequence} from './reading-order.js';
 import {quietPointerFocus} from './pointer-focus.js';
 import {readerFocus} from './reader-focus.js';
+import {closeLayer, nativeLayer} from './page-layers.js';
 import {voteTotals} from './feedback.js';
 import {fileVersion, fileVersions, modifiedTime, nearbyFileVersions} from './version-stack.js';
 
@@ -1473,8 +1474,12 @@ function pageTakesEscape(event) {
     }
     if (!target) return false;
     const view = target.ownerDocument.defaultView;
+    const layer = nativeLayer(target.ownerDocument);
     askingPage = true;
-    return !target.dispatchEvent(new view.KeyboardEvent('keydown', {key:'Escape', code:'Escape', keyCode:27, which:27, bubbles:true, cancelable:true, composed:true, view}));
+    const taken = !target.dispatchEvent(new view.KeyboardEvent('keydown', {key:'Escape', code:'Escape', keyCode:27, which:27, bubbles:true, cancelable:true, composed:true, view}));
+    // A key that was not really pressed does not make the browser close its own dialog or popover.
+    if (layer && !taken && nativeLayer(target.ownerDocument) === layer) closeLayer(layer);
+    return taken || !!layer;
   } catch { return false; } finally { askingPage = false; }
 }
 // Escape closes the innermost thing first (feedback, the path, the % menu, the Inspector,

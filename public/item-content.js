@@ -6,6 +6,7 @@ import {
   toast,
 } from "./workspace.js";
 import {validTextAnchor} from './markdown-document.js';
+import {nativeLayer} from './page-layers.js';
 import {fileVersion} from './version-stack.js';
 const host = document.getElementById("item-content"),
   q = new URLSearchParams(location.search);
@@ -93,7 +94,11 @@ function frame(source) {
   iframe.addEventListener("load", () => {
     theme(preferences.theme, preferences.scale);
     try {
+      // The browser closes a native dialog or popover itself; looked up before the page's own handlers.
+      let layer = null;
+      iframe.contentWindow.addEventListener("keydown", (e) => { layer = e.key === "Escape" ? nativeLayer(e.view.document) : null; }, true);
       iframe.contentWindow.addEventListener("keydown", (e) => {
+        if (layer) return;
         if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing && e.keyCode!==229 && !e.repeat) {
           e.preventDefault();
           parent.postMessage({ type: "reader-close" }, location.origin);
