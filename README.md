@@ -846,8 +846,10 @@ then save themselves with a short notice and **Undo**; if someone changed the sa
 text meanwhile, both versions are kept and nothing is overwritten. Quick jot opens
 again with its words; a dialog offers to open. If two tabs held words for the same
 box, the newest come first and the others after those are saved or thrown away.
-Cancel throws the words away; Escape in Quick jot and in dialogs keeps them for
-next time. If the whole browser or the computer dies, the last few seconds can be
+Kept words stay until they are saved, thrown away, or the browser's data is cleared.
+**Cancel** throws away what you typed on the board, **Start over** what is in a form;
+closing a form with × or Escape, and Escape in Quick jot, keep them for next time. A
+notice says so when the browser has no room left to keep words. If the whole browser or the computer dies, the last few seconds can be
 missing. The words are not in another browser, a private window or at another port.
 
 Home keeps its responsive **Grid** and sorting, and offers **Canvas** for saved board-card positions. Select two or more active graph boards and choose **Arrange** directly from either view to align, distribute or tidy them using the same controls as a board. Arrange enters Canvas; drag or arrow-key nudge selected cards there. Layout Undo/Redo works across reloads in the same tab. Returning to Grid keeps the saved Canvas arrangement. Move, Add reference, Archive and Remove from home retain their existing membership behavior; legacy boards retain their conversion route.
