@@ -198,6 +198,7 @@ try{
  await page.screenshot({path:path.join(evidence,'tinka-view-1440-light-inspector.png')});
  eq(await info.getByRole('button',{name:'More…',exact:true}).count(),0,'Inspector does not nest its actions');
  const action=label=>info.getByRole('button',{name:label});
+ await action('Copy for an agent').waitFor(); // appears once the file is found
  for(const label of ['Add board…','Edit details…','Move to another board…','Also show on another board…','Feature on Product…','Vote…','Copy for an agent','Reload content','Keyboard shortcuts'])ok(await action(label).isVisible(),`Inspector offers ${label}`);
  await action('Move to another board…').click();
  await page.locator('dialog.workspace-dialog[open]').waitFor();ok(true,'Move to board… opens its dialog');

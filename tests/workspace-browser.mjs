@@ -157,10 +157,23 @@ try {
     await control.click();
     if (await page.locator("#board-info").isVisible()) await page.locator("#board-info-toggle").click();
   };
+  // A board refresh that lands now draws the selection bar again and closes its menu: open it once more.
+  const selectionAction = async name => {
+    for (let attempt = 0; ; attempt++) {
+      await page.getByRole("button", { name: "More selection actions", exact: true }).click();
+      try { return await page.getByRole("menuitem", { name, exact: true }).click({ timeout: 2000 }); }
+      catch (error) { if (attempt === 4) throw error; }
+    }
+  };
   const readerTool = async selector => {
     const control = page.locator(selector);
     if (!(await control.isVisible())) await page.locator("#reader-zoom-toggle").click();
     await control.click();
+  };
+  // The page saves most things guarded: the operation travels with the facts it relies on.
+  const savedOperation = request => {
+    const body = request.postDataJSON();
+    return body?.type === "guarded" ? { ...body, ...body.operation } : body;
   };
   const cardNote = async () => {
     const note = page.locator("#workspace-item-controls [data-note]");
@@ -335,8 +348,10 @@ try {
   );
   await page.locator("#reader-note").fill("Immediate child navigation draft");
   await page.locator("#notes-close").click();
+  // The board being left matches /boards/ too, so wait until the address changes.
+  const leaving = new URL(page.url()).pathname;
   await page.locator("#reader-down").click();
-  await page.waitForURL(/\/boards\//);
+  await page.waitForURL(url => url.pathname !== leaving);
   await boardTool("#workspace-owner");
   await page.locator("#reader-dialog[open]").waitFor();
   assert.equal(await page.locator("#reader-name").textContent(), "One");
@@ -390,7 +405,7 @@ try {
   const startedReview = new Promise((resolve) => (reviewStarted = resolve));
   let gated = false;
   await page.route("**/api/operations", async (route) => {
-    const body = route.request().postDataJSON();
+    const body = savedOperation(route.request());
     if (
       body.type === "review" &&
       body.patch.note === "Delayed draft to undo" &&
@@ -420,7 +435,7 @@ try {
   await page.unroute("**/api/operations");
   let failSave = true;
   await page.route("**/api/operations", async (route) => {
-    const body = route.request().postDataJSON();
+    const body = savedOperation(route.request());
     if (body.type === "review" && failSave) {
       failSave = false;
       await route.fulfill({
@@ -451,7 +466,7 @@ try {
   );
   let conflictSave = true;
   await page.route("**/api/operations", async (route) => {
-    const body = route.request().postDataJSON();
+    const body = savedOperation(route.request());
     if (body.type === "review" && conflictSave) {
       conflictSave = false;
       await route.fulfill({
@@ -695,11 +710,9 @@ try {
     })
     .locator("[data-placement-select]")
     .click();
+  await selectionAction("New board around selection…");
   await page
-    .getByRole("button", { name: "New board around selection…", exact: true })
-    .click();
-  await page
-    .getByLabel("Board title", { exact: true })
+    .getByLabel("Board name", { exact: true })
     .fill("Grouped atomically");
   await page
     .getByRole("button", { name: "Create board and move", exact: true })
@@ -736,10 +749,10 @@ try {
   await page.reload();
   // New HTML items default to Full preview, whose title lives in the caption.
   await page
-    .getByRole("button", { name: "Offline settings app", exact: true })
+    .getByRole("button", { name: /^Offline settings app, changed / })
     .waitFor();
   await page
-    .getByRole("button", { name: "Offline settings app", exact: true })
+    .getByRole("button", { name: /^Offline settings app, changed / })
     .click();
   await page.locator("#reader-dialog[open]").waitFor();
   assert.equal(
@@ -823,7 +836,7 @@ try {
     if (
       request.url().endsWith("/api/operations") &&
       request.method() === "POST" &&
-      request.postDataJSON()?.type === "updatePlacement"
+      savedOperation(request)?.type === "updatePlacement"
     )
       placementWrites++;
   });
@@ -1277,13 +1290,13 @@ try {
   await stableCard.locator("[data-star]").click();
   // The resize/nudge deliberately overlaps the higher-z sibling at this corner.
   // Use the selected tile's viewport action while preserving that arrangement.
-  await page.getByRole("button", {name:"Item details", exact:true}).click();
+  await selectionAction("Details…");
   await page.locator("#workspace-item-controls [data-note]").fill("Stable mounted notes");
   await page.waitForFunction(() => document.getElementById("save-status").textContent === "Item notes saved on this Mac");
   await identity("star and note preserve mounted previews");
   await page.locator("#workspace-item-controls").getByRole("button",{name:"Paper color",exact:true}).click();
   await page.locator('[data-swatch="#e4ebdc"]').click();
-  await page.waitForFunction(() => document.querySelector(".workspace-card").style.getPropertyValue("--item-paper") === "#e4ebdc");
+  await page.waitForFunction(() => document.querySelector(".workspace-card").style.getPropertyValue("--item-paper-light") === "#e4ebdc");
   await identity("paper appearance preserves mounted previews");
   await page.keyboard.press("Escape");
   await post("/api/operations", { type: "updateBoard", boardId: stableBoard.boardId, patch: { decorations: [{ id: "qa-text", type: "text", x: 0, y: 520, width: 300, height: 60, text: "A quiet section", color: "#253018" }] } });
@@ -1472,8 +1485,8 @@ try {
   await page.goto(base+`/boards/${groupSource.result.boardId}/`);
   await page.locator(".workspace-card").first().waitFor();
   for (const select of await page.locator("[data-placement-select]").all()) await select.click();
-  await page.getByRole("button",{name:"New board around selection…",exact:true}).click();
-  await page.getByLabel("Board title",{exact:true}).fill("Grouped designs");
+  await selectionAction("New board around selection…");
+  await page.getByLabel("Board name",{exact:true}).fill("Grouped designs");
   await page.getByRole("button",{name:"Create board and move",exact:true}).click();
   const immediate = page.locator(".workspace-card").filter({has:page.getByRole("heading",{name:"Grouped designs",exact:true})});
   await immediate.locator(".board-collage").waitFor();
@@ -1488,7 +1501,7 @@ try {
   // One real pointer gesture moves the placement atomically, keeping existing cover media.
   const writes = [];
   const observeMove = request => {
-    if (request.method() === "POST" && request.url().endsWith("/api/operations")) writes.push(request.postDataJSON());
+    if (request.method() === "POST" && request.url().endsWith("/api/operations")) writes.push(savedOperation(request));
   };
   page.on("request", observeMove);
   const snapshot = async () => (await fetch(base + "/api/workspace")).json();
@@ -1606,7 +1619,7 @@ try {
   const rejected=await op("createItem",{boardId:cycleRoot.boardId,item:{title:"Conflict card",content:first.content},placement:{x:0,y:350,width:190,height:160}});
   await page.reload();await page.locator(`[data-placement="${rejected.placementIds[0]}"]`).waitFor();await setZoom(100);
   const beforeConflict=await snapshot(),rejectedPlacement=beforeConflict.boards.find(b=>b.id===cycleRoot.boardId).placements.find(p=>p.id===rejected.placementIds[0]);
-  await page.route("**/api/operations",async route=>{if(route.request().postDataJSON()?.type==="move") await route.fulfill({status:409,contentType:"application/json",body:JSON.stringify({error:"Workspace changed during this drag"})});else await route.continue();});
+  await page.route("**/api/operations",async route=>{if(savedOperation(route.request())?.type==="move") await route.fulfill({status:409,contentType:"application/json",body:JSON.stringify({error:"Workspace changed during this drag"})});else await route.continue();});
   n=writes.length;
   await beginDrag(page.locator(`[data-placement="${rejectedPlacement.id}"]`),descendantCard);
   await page.locator(".workspace-drop-target").waitFor();await page.mouse.up();
@@ -1714,7 +1727,7 @@ try {
   const f=await makeOutFixture("Lift conflict fixture");await showBoard(f.parent.boardId,1440,100);await coverReady(f);
   const draftKey=`tinka/${cfg.workspaceId}/item-review-drafts`,drafts=JSON.stringify({[f.focus.itemId]:{note:"Unsaved child review"}});
   await page.addInitScript(({key,value,path})=>{if(location.pathname===path&&!sessionStorage.getItem(key+"/test-injected")){localStorage.setItem(key,value);sessionStorage.setItem(key+"/test-injected","1");}},{key:draftKey,value:drafts,path:`/boards/${f.parent.boardId}/`});await page.reload();await cardFor(f.group.placementIds[0]).waitFor();await coverReady(f);
-  await page.route("**/api/operations",async route=>{if(route.request().postDataJSON()?.type==="move")await route.fulfill({status:409,contentType:"application/json",body:JSON.stringify({error:"Stale revision"})});else await route.continue();});
+  await page.route("**/api/operations",async route=>{if(savedOperation(route.request())?.type==="move")await route.fulfill({status:409,contentType:"application/json",body:JSON.stringify({error:"Stale revision"})});else await route.continue();});
   const start=writes.length;await holdChild(tileFor(f));const blank=await blankPoint();await page.mouse.move(blank.x,blank.y,{steps:8});await page.mouse.up();await page.waitForTimeout(150);
   assert.deepEqual(writes.slice(start).map(w=>w?.type),["move"],"Rejected lift does not save geometry or flush review drafts");
   assert.equal(await page.locator("#workspace-child-drag").count(),0);assert.equal(await page.evaluate(key=>localStorage.getItem(key),draftKey),drafts,"409 preserves local child review draft");
@@ -1791,7 +1804,7 @@ try {
   revision=(await snapshot()).revision;const ancestor=await op("createBoard",{title:"Selected ancestor",parentBoardId:f.parent.boardId}),descendant=await op("createBoard",{title:"Descendant",parentBoardId:ancestor.boardId}),alias=await op("reference",{sourceBoardId:ancestor.boardId,placementIds:descendant.placementIds,targetBoardId:f.parent.boardId});await op("updatePlacement",{boardId:f.parent.boardId,placementId:ancestor.placementIds[0],patch:{x:260,y:260,width:190,height:160}});await op("updatePlacement",{boardId:f.parent.boardId,placementId:alias.placementIds[0],patch:{x:650,y:260,width:230,height:220}});await showBoard(f.parent.boardId,1440,100);await selectMany([ids[0],ancestor.placementIds[0]]);before=await snapshot();start=writes.length;await beginMany(ids[0],cardFor(alias.placementIds[0]));assert.equal(await page.locator(".workspace-drop-target").count(),0);await page.mouse.up();assert.equal(writes.length,start,"A cycle of either selected member rejects all placements");assert.equal((await snapshot()).revision,before.revision);assert.equal(await page.locator(".workspace-card.selected").count(),2);
   start=writes.length;await beginMany(ids[0],cardFor(ancestor.placementIds[0]));await page.mouse.up();after=await waitGraph(ws=>ws.revision>before.revision);assert.deepEqual(writes.slice(start).map(w=>w?.type),["translatePlacements"],"Moving selected board surfaces are ignored as containment destinations");
   // A stale batch response keeps both placements, selection and local review drafts.
-  const draftKey=`tinka/${cfg.workspaceId}/item-review-drafts`,drafts=JSON.stringify({[f.children[0].itemId]:{note:"Unsaved selected review"}});await page.addInitScript(({key,value,path})=>{if(location.pathname===path&&!sessionStorage.getItem(key+"/multi-injected")){localStorage.setItem(key,value);sessionStorage.setItem(key+"/multi-injected","1");}},{key:draftKey,value:drafts,path:`/boards/${f.parent.boardId}/`});await page.reload();await cardFor(ids[0]).waitFor();await selectMany(ids);before=await snapshot();await page.route("**/api/operations",async route=>{if(route.request().postDataJSON()?.type==="move")await route.fulfill({status:409,contentType:"application/json",body:JSON.stringify({error:"Stale batch"})});else await route.continue();});start=writes.length;await beginMany(ids[0],cardFor(f.group.placementIds[0]));await page.locator(".workspace-drop-target").waitFor();await page.mouse.up();await page.waitForFunction(()=>document.getElementById("workspace-toast")?.textContent.includes("Move not saved"));assert.deepEqual(writes.slice(start).map(w=>w?.type),["move"]);assert.equal((await snapshot()).revision,before.revision);assert.equal(await page.locator(".workspace-card.selected").count(),2);assert.equal(await page.evaluate(key=>localStorage.getItem(key),draftKey),drafts);for(const id of ids)assert.deepEqual(activeBoard(await snapshot(),f.parent.boardId).placements.find(p=>p.id===id),activeBoard(before,f.parent.boardId).placements.find(p=>p.id===id));await page.unroute("**/api/operations");
+  const draftKey=`tinka/${cfg.workspaceId}/item-review-drafts`,drafts=JSON.stringify({[f.children[0].itemId]:{note:"Unsaved selected review"}});await page.addInitScript(({key,value,path})=>{if(location.pathname===path&&!sessionStorage.getItem(key+"/multi-injected")){localStorage.setItem(key,value);sessionStorage.setItem(key+"/multi-injected","1");}},{key:draftKey,value:drafts,path:`/boards/${f.parent.boardId}/`});await page.reload();await cardFor(ids[0]).waitFor();await selectMany(ids);before=await snapshot();await page.route("**/api/operations",async route=>{if(savedOperation(route.request())?.type==="move")await route.fulfill({status:409,contentType:"application/json",body:JSON.stringify({error:"Stale batch"})});else await route.continue();});start=writes.length;await beginMany(ids[0],cardFor(f.group.placementIds[0]));await page.locator(".workspace-drop-target").waitFor();await page.mouse.up();await page.waitForFunction(()=>document.getElementById("workspace-toast")?.textContent.includes("Move not saved"));assert.deepEqual(writes.slice(start).map(w=>w?.type),["move"]);assert.equal((await snapshot()).revision,before.revision);assert.equal(await page.locator(".workspace-card.selected").count(),2);assert.equal(await page.evaluate(key=>localStorage.getItem(key),draftKey),drafts);for(const id of ids)assert.deepEqual(activeBoard(await snapshot(),f.parent.boardId).placements.find(p=>p.id===id),activeBoard(before,f.parent.boardId).placements.find(p=>p.id===id));await page.unroute("**/api/operations");
   await writeFile(path.join(evidence,"multi-drag-receipt.json"),JSON.stringify({gestures:multiReceipts,translation:true,singleCompatibility:true,cancel:true,cycle:true,conflict:true},null,2));
   }
   if (!process.env.TINKA_HISTORY_ONLY && !process.env.TINKA_CLIPBOARD_ONLY) {
@@ -1835,7 +1848,7 @@ try {
     hp.on("pageerror",e=>errors.push(e.message));
     await hp.addInitScript(()=>{window.qaFrameLoads=new WeakMap();document.addEventListener("load",e=>{if(e.target.tagName==="IFRAME")window.qaFrameLoads.set(e.target,(window.qaFrameLoads.get(e.target)||0)+1);},true);});
     const hwrites=[],hreceipts=[],hkey=`tinka/${cfg.workspaceId}/movement-history`;
-    hp.on("request",r=>{if(r.method()==="POST"&&r.url().endsWith("/api/operations"))hwrites.push(r.postDataJSON());});
+    hp.on("request",r=>{if(r.method()==="POST"&&r.url().endsWith("/api/operations"))hwrites.push(savedOperation(r));});
     const hsnapshot=async()=>await(await fetch(base+"/api/workspace")).json();
     const hfixtureOp=async(type,data)=>{revision=(await hsnapshot()).revision;return await op(type,data);};
     const hboard=(ws,id)=>ws.boards.find(b=>b.id===id),hcard=id=>hp.locator(`[data-placement="${id}"]`);
@@ -1843,7 +1856,7 @@ try {
     const hstate=async()=>await hp.evaluate(key=>JSON.parse(sessionStorage.getItem(key)||'{"undo":[],"redo":[]}'),hkey);
     const hshow=async(id,width=1440,zoom=100,from)=>{await hp.setViewportSize({width,height:960});await hp.goto(base+`/boards/${id}/`+(from?`?from=${from}`:""));await hp.locator(".workspace-card").first().waitFor();if(await hp.locator('[data-mode="canvas"]').getAttribute("aria-pressed")!=="true"){await hp.locator("#board-info-toggle").click();await hp.locator('[data-mode="canvas"]').click();await hp.locator("#board-info-toggle").click();}await hp.locator("#fit").click();await hp.locator("#zoom-slider").evaluate((el,z)=>{el.value=String(z);el.dispatchEvent(new Event("input",{bubbles:true}));},sliderFromZoom(zoom/100));const left=await hp.locator(".workspace-card").evaluateAll(cards=>Math.min(...cards.map(c=>c.getBoundingClientRect().left)));if(left<20){await hp.mouse.move(width-10,850);await hp.mouse.wheel(left-20,0);await hp.waitForFunction(()=>Math.min(...[...document.querySelectorAll(".workspace-card")].map(c=>c.getBoundingClientRect().left))>=19);}};
     const hready=async ids=>{for(const id of ids){await hcard(id).waitFor();const frame=hcard(id).locator('iframe[src*="/app/item.html"]');if(await frame.count())await frame.contentFrame().locator(".item-full-frame").contentFrame().getByRole("heading").first().waitFor();}await hp.waitForFunction(ids=>ids.every(id=>[...document.querySelector(`[data-placement="${id}"]`).querySelectorAll('iframe[src*="/app/item.html"]')].every(frame=>window.qaFrameLoads.get(frame)>0)),ids);};
-    const hcommit=async(action,type)=>{const before=await hsnapshot(),start=hwrites.length,response=hp.waitForResponse(r=>r.request().method()==="POST"&&r.url()===base+"/api/operations"&&r.request().postDataJSON()?.type===type);await action();const r=await response,d=await r.json();assert.equal(r.status(),200,JSON.stringify(d));assert(d.history,"Successful movement returns reciprocal history");await hp.waitForFunction(({key,receipt})=>{const s=JSON.parse(sessionStorage.getItem(key)||"{}");return [...s.undo||[],...s.redo||[]].some(e=>JSON.stringify(e.history)===JSON.stringify(receipt));},{key:hkey,receipt:d.history});await hp.waitForFunction(()=>document.getElementById("workspace-paste")?.disabled===false);const after=await hsnapshot();assert.equal(after.revision,before.revision+1,"Movement history commits in one revision");assert.deepEqual(hwrites.slice(start).map(w=>w.type),[type]);hreceipts.push({type,before:before.revision,after:after.revision,placementIds:hwrites[start].placementIds});return {before,after};};
+    const hcommit=async(action,type)=>{const before=await hsnapshot(),start=hwrites.length,response=hp.waitForResponse(r=>r.request().method()==="POST"&&r.url()===base+"/api/operations"&&savedOperation(r.request())?.type===type);await action();const r=await response,d=await r.json();assert.equal(r.status(),200,JSON.stringify(d));assert(d.history,"Successful movement returns reciprocal history");await hp.waitForFunction(({key,receipt})=>{const s=JSON.parse(sessionStorage.getItem(key)||"{}");return [...s.undo||[],...s.redo||[]].some(e=>JSON.stringify(e.history)===JSON.stringify(receipt));},{key:hkey,receipt:d.history});await hp.waitForFunction(()=>document.getElementById("workspace-paste")?.disabled===false);const after=await hsnapshot();assert.equal(after.revision,before.revision+1,"Movement history commits in one revision");assert.deepEqual(hwrites.slice(start).map(w=>w.type),[type]);hreceipts.push({type,before:before.revision,after:after.revision,placementIds:hwrites[start].placementIds});return {before,after};};
     const hreplay=async redo=>await hcommit(async()=>{await hp.evaluate(()=>document.activeElement?.blur());await hp.keyboard.press(redo?"Meta+Shift+z":"Meta+z");},"restoreMovement");
     const hdrag=async(locator,dx,dy,release=true)=>{const p=await locator.boundingBox();await hp.mouse.move(p.x+p.width/2,p.y+p.height/2);await hp.mouse.down();await hp.mouse.move(p.x+p.width/2+dx,p.y+p.height/2+dy,{steps:10});if(release)await hp.mouse.up();};
     const hdrop=async(id,target)=>{const p=await exposedTileBodyPoint(hcard(id)),t=await target.boundingBox();await hp.mouse.move(p.x,p.y);await hp.mouse.down();await hp.mouse.move(t.x+t.width/2,t.y+Math.min(t.height/3,65),{steps:14});await hp.locator(".workspace-drop-target").waitFor();};
@@ -1874,7 +1887,7 @@ try {
     // Text editing keeps native undo rather than invoking movement restoration.
     await openItemDetails(hcard(aid).locator("[data-item-controls]"));const note=hp.locator("#workspace-item-controls [data-note]");await note.focus();await note.pressSequentially(" temporary");const typedNote=await note.inputValue();start=hwrites.length;await hp.keyboard.press("Meta+z");assert.notEqual(await note.inputValue(),typedNote,"Notes keep native text undo");assert.equal(hwrites.slice(start).some(w=>w.type==="restoreMovement"),false);await hp.keyboard.press("Escape");
     // A later arrangement change safely rejects the inverse and retains local drafts.
-    const draftKey=`tinka/${cfg.workspaceId}/item-review-drafts`,drafts=JSON.stringify({[f.children[1].itemId]:{note:"Keep local history draft"}});await hp.addInitScript(({key,value})=>{if(window.top===window)localStorage.setItem(key,value);},{key:draftKey,value:drafts});await hp.reload();await hcard(aid).waitFor();await hfixtureOp("updatePlacement",{boardId:bid,placementId:aid,patch:{x:active[0].x+99}});const conflicted=await hsnapshot();state=await hstate();start=hwrites.length;const rejection=hp.waitForResponse(r=>r.url()===base+"/api/operations"&&r.request().postDataJSON()?.type==="restoreMovement");await hp.evaluate(()=>document.activeElement?.blur());await hp.keyboard.press("Meta+z");assert.equal((await rejection).status(),409);await hp.locator("#workspace-toast").waitFor();assert.deepEqual(arrangement(await hsnapshot(),[bid,gid]),arrangement(conflicted,[bid,gid]));assert.deepEqual(await hstate(),state);assert.deepEqual(hwrites.slice(start).map(w=>w.type),["restoreMovement"]);assert.equal(await hp.evaluate(key=>localStorage.getItem(key),draftKey),drafts);
+    const draftKey=`tinka/${cfg.workspaceId}/item-review-drafts`,drafts=JSON.stringify({[f.children[1].itemId]:{note:"Keep local history draft"}});await hp.addInitScript(({key,value})=>{if(window.top===window)localStorage.setItem(key,value);},{key:draftKey,value:drafts});await hp.reload();await hcard(aid).waitFor();await hfixtureOp("updatePlacement",{boardId:bid,placementId:aid,patch:{x:active[0].x+99}});const conflicted=await hsnapshot();state=await hstate();start=hwrites.length;const rejection=hp.waitForResponse(r=>r.url()===base+"/api/operations"&&savedOperation(r.request())?.type==="restoreMovement");await hp.evaluate(()=>document.activeElement?.blur());await hp.keyboard.press("Meta+z");assert.equal((await rejection).status(),409);await hp.locator("#workspace-toast").waitFor();assert.deepEqual(arrangement(await hsnapshot(),[bid,gid]),arrangement(conflicted,[bid,gid]));assert.deepEqual(await hstate(),state);assert.deepEqual(hwrites.slice(start).map(w=>w.type),["restoreMovement"]);assert.equal(await hp.evaluate(key=>localStorage.getItem(key),draftKey),drafts);
     await writeFile(path.join(evidence,"movement-history-receipt.json"),JSON.stringify({operations:hreceipts,representativeViews:[[1440,100],[1440,125],[390,100]],exactPlacementsAndOrder:true,canonicalReviewPreserved:true,stableNativeDocuments:true,branching:true,cancel:true,textUndo:true,conflictDrafts:true,footerAndContextMenu:true},null,2));await hc.close();
   }
   if (!process.env.TINKA_FOCUSED_ONLY && !process.env.TINKA_COVERS_ONLY && !process.env.TINKA_DRAG_BOARDS_ONLY && !process.env.TINKA_DRAG_OUT_ONLY && !process.env.TINKA_MULTI_DRAG_ONLY && !process.env.TINKA_MARQUEE_ONLY && !process.env.TINKA_HISTORY_ONLY) {
@@ -1883,14 +1896,14 @@ try {
     cp.on("pageerror",e=>errors.push(e.message));
     await cp.addInitScript(()=>{window.qaClipboardCalls=[];const blocked=()=>{window.qaClipboardCalls.push("native clipboard API");throw new Error("QA must not touch the OS clipboard");};Object.defineProperty(navigator,"clipboard",{configurable:true,value:{read:blocked,readText:blocked,write:blocked,writeText:blocked}});const exec=document.execCommand.bind(document);document.execCommand=(name,...args)=>["copy","cut","paste"].includes(name)?blocked():exec(name,...args);window.qaFrameLoads=new WeakMap();document.addEventListener("load",e=>{if(e.target.tagName==="IFRAME")window.qaFrameLoads.set(e.target,(window.qaFrameLoads.get(e.target)||0)+1);},true);});
     const cwrites=[],creceipts=[],mime="application/x-tinka-placements+json",prefix="TINKA_CLIPBOARD_V1\n",historyKey=`tinka/${cfg.workspaceId}/movement-history`;
-    cp.on("request",r=>{if(r.method()==="POST"&&r.url().endsWith("/api/operations"))cwrites.push(r.postDataJSON());});
+    cp.on("request",r=>{if(r.method()==="POST"&&r.url().endsWith("/api/operations"))cwrites.push(savedOperation(r));});
     const csnapshot=async()=>await(await fetch(base+"/api/workspace")).json(),cboard=(ws,id)=>ws.boards.find(b=>b.id===id),ccard=id=>cp.locator(`[data-placement="${id}"]`);
     const cfixture=async(type,data)=>{revision=(await csnapshot()).revision;return await op(type,data);};
     const cshow=async(id,width=1440)=>{await cp.setViewportSize({width,height:960});const graph=cp.waitForResponse(r=>r.url().startsWith(base+"/api/workspace?")&&r.url().includes("covers=0")&&r.ok());await cp.goto(base+`/boards/${id}/`);await cp.locator("#workspace-copy").waitFor({state:"attached"});await graph;if(await cp.locator('[data-mode="canvas"]').getAttribute("aria-pressed")!=="true"){await cp.locator("#board-info-toggle").click();await cp.locator('[data-mode="canvas"]').click();await cp.locator("#board-info-toggle").click();}if(await cp.locator(".workspace-card").count())await cp.locator("#fit").click();};
     const cevent=async(type,data={},target)=>await cp.evaluate(({type,data,target})=>{const transfer=new DataTransfer();for(const [key,value]of Object.entries(data))transfer.setData(key,value);const event=new ClipboardEvent(type,{clipboardData:transfer,bubbles:true,cancelable:true});(target?document.querySelector(target):document.body).dispatchEvent(event);return {prevented:event.defaultPrevented,data:Object.fromEntries([...transfer.types].map(key=>[key,transfer.getData(key)]))};},{type,data,target});
     const cselect=async ids=>{for(const selected of await cp.locator('.workspace-card.selected [data-placement-select]').all())await selected.click();for(const id of [...ids].reverse())await ccard(id).locator("[data-placement-select]").click();assert.deepEqual(await cp.locator(".workspace-card.selected").evaluateAll(cards=>cards.map(c=>c.dataset.placement).sort()),[...ids].sort());};
     const ccopy=async ids=>{await cselect(ids);const start=cwrites.length,copy=await cevent("copy");assert.equal(copy.prevented,true);assert(copy.data[mime]);assert(copy.data["text/plain"].startsWith(prefix));assert.equal(cwrites.length,start);const payload=JSON.parse(copy.data[mime]);assert.deepEqual(payload.placements.map(p=>p.id).sort(),[...ids].sort());return {data:copy.data,payload};};
-    const ccommit=async(action,type="pastePlacements")=>{const before=await csnapshot(),start=cwrites.length,rp=cp.waitForResponse(r=>r.request().method()==="POST"&&r.url()===base+"/api/operations"&&r.request().postDataJSON()?.type===type);await action();const response=await rp,d=await response.json();assert.equal(response.status(),200,JSON.stringify(d));assert(d.history);await cp.waitForFunction(({key,receipt})=>{const state=JSON.parse(sessionStorage.getItem(key)||"{}");return [...state.undo||[],...state.redo||[]].some(e=>JSON.stringify(e.history)===JSON.stringify(receipt));},{key:historyKey,receipt:d.history});if(type==="pastePlacements")await cp.waitForFunction(ids=>ids.every(id=>document.querySelector(`[data-placement="${id}"].selected`)),d.result.placementIds);await cp.waitForFunction(()=>document.getElementById("workspace-paste")?.disabled===false);const after=await csnapshot();assert.equal(after.revision,before.revision+1);assert.deepEqual(cwrites.slice(start).map(w=>w.type),[type]);creceipts.push({type,before:before.revision,after:after.revision,count:d.result.placementIds?.length});return {before,after,result:d.result,operation:cwrites[start]};};
+    const ccommit=async(action,type="pastePlacements")=>{const before=await csnapshot(),start=cwrites.length,rp=cp.waitForResponse(r=>r.request().method()==="POST"&&r.url()===base+"/api/operations"&&savedOperation(r.request())?.type===type);await action();const response=await rp,d=await response.json();assert.equal(response.status(),200,JSON.stringify(d));assert(d.history);await cp.waitForFunction(({key,receipt})=>{const state=JSON.parse(sessionStorage.getItem(key)||"{}");return [...state.undo||[],...state.redo||[]].some(e=>JSON.stringify(e.history)===JSON.stringify(receipt));},{key:historyKey,receipt:d.history});if(type==="pastePlacements")await cp.waitForFunction(ids=>ids.every(id=>document.querySelector(`[data-placement="${id}"].selected`)),d.result.placementIds);await cp.waitForFunction(()=>document.getElementById("workspace-paste")?.disabled===false);const after=await csnapshot();assert.equal(after.revision,before.revision+1);assert.deepEqual(cwrites.slice(start).map(w=>w.type),[type]);creceipts.push({type,before:before.revision,after:after.revision,count:d.result.placementIds?.length});return {before,after,result:d.result,operation:cwrites[start]};};
     const cpaste=async data=>{const pasted=await ccommit(async()=>assert.equal((await cevent("paste",data)).prevented,true));await cp.waitForFunction(()=>document.getElementById("workspace-undo")?.disabled===false);return pasted;};
     const creplay=async redo=>{await cp.waitForFunction(direction=>document.getElementById("workspace-"+direction)?.disabled===false,redo?"redo":"undo");const replay=await ccommit(async()=>{await cp.evaluate(()=>document.activeElement?.blur());await cp.keyboard.press(redo?"Meta+Shift+z":"Meta+z");},"restoreMovement");await cp.waitForFunction(()=>document.getElementById("workspace-undo")?.disabled===false||document.getElementById("workspace-redo")?.disabled===false);return replay;};
     const carrange=(ws,id)=>{const b=cboard(ws,id);return {placements:b.placements,reviewOrder:b.reviewOrder};};
