@@ -284,6 +284,8 @@ function showCard(board, {threadId = null, anchor = null, anchorRect = null, ite
         <div class="ct-row"><span class="ct-hint ct-keys">${MOD}↵ to post</span><span class="ct-status" role="status"></span>${forAgent}<button type="button" class="tk-btn tk-sm tk-primary" data-act="post"></button></div></footer>`;
     composer = card.querySelector(".ct-composer");
     card.prepend(next.head, next.scroll); dress(next);
+    const box = draftKey();
+    board.typed?.claimLeft((id, {at, ...value}) => id === `comment:${box}` && !readDrafts(board)[box] && (saveDraft(board, box, value), true));
     if (thread) settleDrafts(board, threadId, find);
     const saved = readDrafts(board)[draftKey()];
     if (saved) { setComposerValue(composer, board, saved.text, saved.refs); sending = saved.sending ? {id:saved.sending.id, texts:sentTexts(saved.sending)} : null; }

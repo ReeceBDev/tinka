@@ -3998,6 +3998,10 @@ export class WorkspaceBoard {
   editDocument(itemId, options = {}) {
     return import("./board-document.js").then(m => m.editBoardDocument(this, itemId, options)).catch(showFailure);
   }
+  documentWordsLeft(itemId) {
+    const words = this.documentWords ||= new TypedWords(this.config.workspaceId, "documents");
+    return words.others().some(entry => entry.id === itemId);
+  }
   quickJot(options) {
     if (this.mode !== "canvas") this.setMode("canvas");
     return import("./quick-jot.js").then(m => m.openQuickJot(this, options)).catch(showFailure);

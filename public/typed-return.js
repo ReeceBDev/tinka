@@ -2,35 +2,49 @@
 // and documents save themselves again with an Undo, Quick jot opens again with its words, dialogs
 // offer to open, and comment drafts go back to where the comment card looks for them.
 import {TypedWords} from "./typed-words.js";
-import {dialogTypedWords, itemForm, makeDialog, newBoardDialog, escape, resourceURL, toast} from "./workspace.js";
+import {dialogTypedWords, itemForm, makeDialog, newBoardDialog, escape, resourceURL, showFailure, toast} from "./workspace.js";
 import {readSource} from "./document-editor.js";
 import {swapFetch} from "./update-hold.js";
 
-// Once, when the page loads. A page somebody already works in is left alone: what waits then comes
-// with the next load, or when its box is opened. Nothing here takes the keyboard.
+// When the page loads, words come back by themselves, unless the person is already typing or has
+// something open. Then nothing moves; at the next quiet moment a notice offers them. Later on they
+// come back only when their own box is opened. Nothing here takes the keyboard.
 export function installTypedReturn(board) {
-  let touched = false;
-  const touch = event => { if (event.isTrusted) touched = true; };
-  for (const type of ["pointerdown", "keydown"]) window.addEventListener(type, touch, true);
-  const quiet = () => !touched && !board.commandBusy() && !board.whiteboard?.editing && !board.documentEditing &&
+  const quiet = () => !document.hidden && !board.commandBusy() && !board.whiteboard?.editing && !board.documentEditing &&
     !document.querySelector(".ct-card,.quick-jot") && !document.activeElement?.closest("input,textarea,select,iframe,[contenteditable]");
   const look = async () => {
-    if (!quiet()) return;
-    try { await returnTypedWords(board, quiet); } catch (error) { console.warn("Typed words not checked:", error.message); }
+    try { return await returnTypedWords(board, quiet); } catch (error) { console.warn("Typed words not checked:", error.message); return true; }
   };
-  const start = async () => {
-    await look();
-    // The page before this one can still be closing.
-    setTimeout(async () => { await look(); for (const type of ["pointerdown", "keydown"]) window.removeEventListener(type, touch, true); }, 1500);
+  const offer = async () => {
+    if (!quiet()) { setTimeout(offer, 1000); return; }
+    if (await waiting(board)) toast("Words you typed are kept.", {action:"Bring back", seconds:60, run:() => returnTypedWords(board).catch(showFailure)});
   };
+  window.addEventListener("tinka-words-unkept", () => toast("This browser has no room left to keep what you type. Save it before you leave this page.", {seconds:20}), {once:true});
+  // The page before this one can still be closing: look again a moment later.
+  const start = async () => { await look(); setTimeout(async () => { if (!await look()) offer(); }, 1500); };
   if (!document.hidden) start();
   else document.addEventListener("visibilitychange", start, {once:true});
 }
 
+/** Bring back what can come back now. False when `quiet` stopped it before the end. */
 export async function returnTypedWords(board, quiet = () => true) {
-  for (const step of [returnCommentDrafts, () => board.whiteboard?.restoreDrafts(), returnDocuments, returnQuickJot, offerDialogs])
-    if (quiet()) await step(board);
+  for (const step of [returnCommentDrafts, () => board.whiteboard?.restoreDrafts(), returnDocuments, returnQuickJot, offerDialogs]) {
+    if (!quiet()) return false;
+    await step(board);
+  }
+  return true;
 }
+// Whether a page that is gone left words for this board which would come back now. (Comments and
+// boxes that were closed show theirs when they are opened.)
+async function waiting(board) {
+  const dialogs = dialogTypedWords(board.config.workspaceId), documents = documentWords(board);
+  return (await board.typed.gone()).some(({id, value}) => id.startsWith("text:") || id === "jot" && (value.open || value.waiting?.length)) ||
+    (await documents.gone()).some(({id}) => board.editableDocument(board.snapshot.items?.[id])) ||
+    (await dialogs.gone()).some(({id, value}) => !value.closed && !value.offered && opensHere(board, id));
+}
+const documentWords = board => board.documentWords ||= new TypedWords(board.config.workspaceId, "documents");
+const opensHere = (board, key) => key === `add-item:${board.snapshot.id}` || key === `new-board:${board.snapshot.id}` ||
+  key.startsWith("edit-item:") && !!board.snapshot.items?.[key.slice(10)];
 
 // ---------- comments ----------
 // The comment card and the conversation panel keep their drafts in this tab's sessionStorage. A copy
@@ -59,11 +73,9 @@ async function returnQuickJot(board) {
 // ---------- dialogs ----------
 async function offerDialogs(board) {
   const typed = dialogTypedWords(board.config.workspaceId), id = board.snapshot.id;
-  const items = board.snapshot.items || {};
-  const opens = key => key === `add-item:${id}` || key === `new-board:${id}` || (key.startsWith("edit-item:") && !!items[key.slice(10)]);
   const found = [];
   await typed.claim((key, value) => {
-    if (value.closed || value.offered || !opens(key)) return false;
+    if (value.closed || value.offered || !opensHere(board, key)) return false;
     found.push([key, value]); return true;
   });
   if (!found.length) return;
@@ -85,9 +97,10 @@ async function save(board, itemId, text, baseRevision) {
   if (!response.ok) throw new Error(data.error || `Save failed (${response.status}).`);
   return data;
 }
-/** Documents whose text never reached the file. `ended`: the document whose editor just closed unsaved. */
-export async function returnDocuments(board, ended) {
-  const typed = board.documentWords ||= new TypedWords(board.config.workspaceId, "documents");
+/** Documents whose text never reached the file. `ended`: the document whose editor just closed unsaved.
+ *  `opening`: only this one, whose editor is about to start. */
+export async function returnDocuments(board, ended, opening) {
+  const typed = documentWords(board);
   const items = board.snapshot.items || {}, later = board.documentsLater ||= new Set(), found = [];
   if (ended) later.delete(ended);
   const take = (id, value) => {
@@ -95,9 +108,9 @@ export async function returnDocuments(board, ended) {
     if (!board.editableDocument(item) || board.documentEditing?.itemId === id || typeof value.text !== "string") return false;
     return true;
   };
-  await typed.claim(take);
+  if (opening) typed.claimLeft((id, value) => id === opening && take(id, value)); else await typed.claim(take);
   if (ended) await typed.claim((id, value) => id === ended && take(id, value), {alive:true});
-  for (const id of typed.mine()) if (!later.has(id) && items[id]) found.push({id, item:items[id], ...typed.get(id)});
+  for (const id of typed.mine()) if (!later.has(id) && items[id] && (!opening || id === opening)) found.push({id, item:items[id], ...typed.get(id)});
   for (const {id, item, text, revision} of found) {
     let now;
     try { now = await readSource(resourceURL(item.content.resource)); } catch { continue; } // Kept; the next visit tries again.

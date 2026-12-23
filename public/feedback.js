@@ -80,6 +80,7 @@ export class FeedbackController {
   saveDraft(){if(!this.draft)return;if(this.draft.body!==this.textarea.value)this.draft.attempt=null;this.draft.body=this.textarea.value;this.draft.updatedAt=Date.now();this.drafts.set(this.draft.key,this.draft);this.persistDrafts();}
   selectDraft({itemId=this.itemId,anchor,replyTo,fresh=false}={}){
     const scope=this.scopeKey(itemId),explicit=anchor||replyTo||fresh;
+    if(!fresh)this.typed?.()?.claimLeft((id,value)=>id.startsWith('talk:')&&value.draft?.scope===scope&&this.adoptDraft(value.draft));
     let d=!explicit?[...this.drafts.values()].filter(d=>d.scope===scope).sort((a,b)=>b.updatedAt-a.updatedAt)[0]:null;
     const key=`${scope}/${replyTo||'new'}/${anchor?JSON.stringify(anchor):''}`;
     d ||=this.drafts.get(key)||{key,scope,boardId:this.getBoard().id,itemId,anchor,replyTo,body:'',updatedAt:Date.now()};

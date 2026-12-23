@@ -839,8 +839,9 @@ their existing autosave behavior; notes and favorites remain shared by reference
 Words being typed are kept in this browser within a third of a second and survive a
 reload, a closed tab or an update of Tinka: board text (stickies, shapes, texts,
 arrow labels, area names), documents, Quick jot, comments and the fields of Tinka's
-dialogs. They come back when a board loads or when you open the same box, never into
-a tab you are working in, and they do not take the keyboard. Board text and documents
+dialogs. They come back when a board loads or when you open the same box. If you are
+already typing or have something open, nothing moves and a notice offers **Bring
+back**. They do not take the keyboard. Board text and documents
 then save themselves with a short notice and **Undo**; if someone changed the same
 text meanwhile, both versions are kept and nothing is overwritten. Quick jot opens
 again with its words; a dialog offers to open. If two tabs held words for the same

@@ -51,7 +51,7 @@ export class TypedWords {
   put(id, value, at = Date.now()) {
     const entry = {...value, at};
     try { this.storage.setItem(this.key(id), JSON.stringify(entry)); this.memory.delete(id); this.release(id); if (leaving && this.page === PAGE) sayLeft(this.storage); return true; }
-    catch { this.memory.set(id, entry); return false; }
+    catch { this.memory.set(id, entry); globalThis.dispatchEvent?.(new Event("tinka-words-unkept")); return false; }
   }
   get(id) {
     if (this.memory.has(id)) return this.memory.get(id);
@@ -93,6 +93,15 @@ export class TypedWords {
     this.taken.set(id, {key, owner});
     if (this.get(id)) { if (!this.memory.has(id)) this.release(id); } // `take` stored them already.
     else this.put(id, value, value.at);
+  }
+  /** Entries of pages that are gone, for places this page has nothing of its own for. */
+  async gone() {
+    const all = this.others().filter(entry => !this.get(entry.id)); if (!all.length) return all;
+    let held = null; try { held = new Set((await locks.query()).held.map(lock => lock.name)); } catch {}
+    return all.filter(({owner, value}) => {
+      try { if (this.storage.getItem(leftKey(owner))) return true; } catch {}
+      return held ? !held.has(lockName(owner)) : Date.now() - (value.at || 0) > DAY;
+    });
   }
   /** At once: entries of pages that said they were closing. For a place the person opens. */
   claimLeft(take) {

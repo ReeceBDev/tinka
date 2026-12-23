@@ -147,6 +147,37 @@ try {
     assert.equal((await box.innerText()).trim(),'One two three four five six seven eight');assert.equal(await page.getByRole('textbox',{name:'Quick jot'}).count(),0);assert.equal(await text(),'Before');
     assert.match(await kept(page),/A jot/);assert.match(await kept(page),/From S/);
   });
+  await run('clicking while the board loads',async({url,context,open,type,text})=>{
+    const a=await open();await type(a,'Early click');await a.close();const page=await context.newPage();await page.goto(url,{waitUntil:'commit'});
+    for(let i=0;i<12;i++){await page.mouse.click(1000,700);await page.waitForTimeout(40);}await until(async()=>await text()==='Early click','words back');
+  });
+  await run('typing while words wait: a notice, then Bring back',async({op,url,context,open,type,text})=>{
+    await op('createDecoration',{decoration:{id:'other',type:'region',shape:'rectangle',text:'Other',color:'palette:gold',x:400,y:40,width:200,height:160}});
+    const a=await open();await type(a,'Waiting');const item=(await op('createItem',{item:{title:'Text',content:{kind:'text',text:'hello'}},placement:{x:700,y:40,width:300,height:240}})).result.placementIds[0];await a.close();
+    const page=await context.newPage();await page.goto(`${url}#items/${item}`);await page.locator('#reader-dialog').waitFor();await page.waitForTimeout(2200);assert.equal(await text(),'Before','nothing behind an open Tinka');
+    await page.keyboard.press('Escape');await toast(page).getByRole('button',{name:'Bring back'}).click();await until(async()=>await text()==='Waiting','brought back');
+  });
+  await run('a box opened in a tab at work has the words',async({id,open,type,text})=>{
+    const box=page=>page.locator('.ct-card [contenteditable]').first(),start=async page=>{await page.keyboard.press('c');await page.locator('[data-decoration="note"]').click();await box(page).waitFor();};
+    const page=await open();await page.waitForTimeout(1800);await page.mouse.click(1000,700);
+    const a=await open();await type(a,'From a closed tab');await a.keyboard.press('Escape').catch(()=>{});await until(async()=>await text()==='From a closed tab','Escape saves a sticky');
+    const b=await open();await type(b,'Not saved');await b.close();const c=await open();await start(c);await c.keyboard.type('A remark');await c.waitForTimeout(400);await c.close();
+    await page.waitForTimeout(700);const area=page.locator('.whiteboard-editor textarea');await page.locator('[data-decoration="note"]').dblclick();await area.waitFor();const shown=await area.inputValue();
+    await page.keyboard.press('End');await page.keyboard.type(' yet');await page.keyboard.press('Escape');await until(async()=>/yet$/.test(await text()),'saved');
+    if(shown==='Not saved')assert.equal(await text(),'Not saved yet');else assert.fail(`the editor showed ${shown}`);
+    await start(page);assert.match(await box(page).innerText(),/A remark/);
+  });
+  await run('a document opened in a tab at work has the words',async({id,open,context})=>{
+    const a=await open();await a.mouse.move(700,500);await a.keyboard.press('d');await a.locator('.workspace-card.doc-editing').waitFor();await a.waitForTimeout(500);await a.keyboard.type('Saved');await a.waitForTimeout(1800);
+    const page=await open();await page.waitForTimeout(1800);await page.mouse.click(1000,700);
+    await a.route('**/api/documents/*',r=>r.abort());await a.keyboard.type(' and more');await a.waitForTimeout(500);await a.close();
+    const card=page.locator('.workspace-card').first(),frame=card.locator('iframe');const area=await frame.boundingBox();await page.mouse.dblclick(area.x+area.width/2,area.y+area.height/2);await page.locator('.workspace-card.doc-editing').waitFor();
+    await until(async()=>/and more/.test(await frame.contentFrame().locator('article').innerText()),'words in the editor');
+  });
+  await run('browser storage full',async({open,type})=>{
+    const page=await open();await page.waitForTimeout(800);await page.evaluate(()=>{let s='x'.repeat(1<<20),i=0;while(s.length){try{localStorage.setItem('fill'+i++,s);}catch{s=s.slice(0,s.length>>1);}}});
+    await type(page,'Words without room');await toast(page).getByText(/no room left/).waitFor();
+  });
   await run('document, reload before it saved',async({id,open,context})=>{
     const page=await open();await page.mouse.move(700,500);await page.keyboard.press('d');await page.locator('.workspace-card.doc-editing').waitFor();
     await page.waitForTimeout(500);await page.keyboard.type('Words in a document');await page.waitForTimeout(400);await page.reload();

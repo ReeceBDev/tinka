@@ -1219,25 +1219,33 @@ export class Whiteboard {
   }
   // Words left behind by a reload, a closed tab, a crash or an update. Where the board still has the
   // text they were typed over, they are saved by themselves; where it changed, both texts are kept.
+  takeDraft(id,value) {
+    if(typeof value.text!=='string'||this.drafts.has(id)||this.editor?.id===id)return false;
+    const {at,...draft}=value;
+    this.drafts.set(id,{...draft,pending:false,returned:true,error:draft.error||'Save not confirmed. Retry to check this text.'});this.keptDrafts.set(id,'');return true;
+  }
+  // A draft from another page may be saved only over the text it was typed on.
+  readyDraft(id,draft) {
+    delete draft.returned;
+    if((this.find(id)?.text??'')!==draft.original){draft.conflict=true;draft.error='Text changed elsewhere. Review before retrying.';return false;}
+    draft.source=this.host.client.captureStructural('updateDecoration',{boardId:this.host.snapshot.id,decorationId:id,patch:{text:''}},this.host.structuralSource());
+    draft.operationId=crypto.randomUUID();draft.conflict=false;draft.error=null;return true;
+  }
   async restoreDrafts() {
     if(this.host.hooks.viewOnly||!this.typed||this.restoring)return;
     this.restoring=true;
     try {
       await this.typed.claim((key,value)=>{
-        if(!key.startsWith('text:')||typeof value.text!=='string')return false;
-        const id=key.slice(5);if(this.drafts.has(id)||this.editor?.id===id)return false;
-        this.drafts.set(id,{...value,pending:false,returned:true,error:value.error||'Save not confirmed. Retry to check this text.'});this.keptDrafts.set(id,'');return true;
+        return key.startsWith('text:')&&this.takeDraft(key.slice(5),value);
       });
-      const save=[];let changed=0;
+      const save=[];let changed=0,gone=false;
       for(const [id,draft] of [...this.drafts]) {
         if(!draft.returned||draft.pending||this.editor?.id===id)continue;
         delete draft.returned;
         const d=this.find(id),saved=d?.text??'';
-        if(!d||draft.nativeText&&d.type!=='text')continue;
+        if(!d||draft.nativeText&&d.type!=='text'){gone=true;continue;}
         if(saved===draft.text){this.drafts.delete(id);continue;}
-        if(saved!==draft.original){draft.conflict=true;draft.error='Text changed elsewhere. Review before retrying.';changed++;continue;}
-        draft.source=this.host.client.captureStructural('updateDecoration',{boardId:this.host.snapshot.id,decorationId:id,patch:{text:''}},this.host.structuralSource());
-        draft.operationId=crypto.randomUUID();draft.conflict=false;draft.error=null;save.push([id,draft]);
+        if(this.readyDraft(id,draft))save.push([id,draft]);else changed++;
       }
       this.persistDrafts();this.syncLayout();
       if(save.length)await this.host.history.group('Bring back typed words',async()=>{for(const [id] of save)await this.saveDraft(id);});
@@ -1247,6 +1255,7 @@ export class Whiteboard {
         toast('The board has changed since. Use Undo in the top bar.');
       }});
       else if(changed)toast('Someone changed a text you were typing in. Your words are kept: press Retry on it to see both.',{seconds:12});
+      else if(gone)toast('Something you were typing in is no longer on the board. Your words are kept.',{action:'See them',seconds:30,run:()=>this.recoverText()});
     } finally {this.restoring=false;}
   }
   orphanDraft() {
@@ -1297,6 +1306,9 @@ export class Whiteboard {
     if(this.editor){this.editor.nextEdit={id,select};this.commitEdit({focus:false});return;}
     const d=this.find(id),element=document.querySelector(selector(id));if(!d||d.sticker||!element)return;
     this.select(id);this.cancel();
+    // Words a closed tab left for this text are in the editor when it opens.
+    this.typed?.claimLeft((key,value)=>key===`text:${id}`&&this.takeDraft(id,value));
+    const back=this.drafts.get(id);if(back?.returned&&!back.pending){if(back.text===(d.text??'')){this.drafts.delete(id);this.persistDrafts();}else this.readyDraft(id,back);}
     const existingDraft=this.drafts.get(id);
     if(existingDraft?.pending)return;
     if(existingDraft?.nativeText&&d.type!=='text'){toast('Open Inspector → Edit to recover the earlier Text draft first.');return;}

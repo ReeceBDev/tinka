@@ -113,6 +113,8 @@ export async function editBoardDocument(board, itemId, options = {}) {
   let card = cardFor(board, itemId, options.placementId);
   if (!card) { await new Promise(r => setTimeout(r, 150)); card = cardFor(board, itemId, options.placementId); }
   if (!card || early.cancelled) { release(); if (!early.cancelled) toast("Show this document as a card or full preview to edit it on the board, or open it and choose Edit."); return false; }
+  // Words kept for this document by a tab that has closed go in before its editor reads the file.
+  if (board.documentWordsLeft?.(itemId)) try { await (await import("./typed-return.js")).returnDocuments(board, null, itemId); } catch {}
   injectStyle(); install(board);
   const frame = frameOf(card);
   const session = {board, itemId, item, placementId:card.dataset.placement, frame, started:false, state:"idle"};
