@@ -78,7 +78,7 @@ test('board overview renders through the DevTools pipe, sizes the image to the b
   const f=await fixture(t),browser=await fakeBrowser(f.root,{aspect:1.5,chrome:52});
   const out=path.join(f.root,'overview.png');
   const message=await boardOverview(f.config,'looks',{out,width:'1000',appearance:'dark'},{running:f.running,find:async()=>browser.file});
-  assert.match(message,/Saved an overview of looks \(3 items, 1000 × 1528\) to .*overview\.png\.$/);
+  assert.match(message,/^Give the user: \[Looks\]\(http:\/\/127\.0\.0\.1:\d+\/boards\/looks\/\)\nPicture to show in the chat: .*overview\.png \(3 items, 1000 × 1528\)\.$/);
   assert.deepEqual(await readFile(out),PNG);
   const {args,calls}=await browser.calls();
   assert(args.includes('--headless=new')&&args.includes('--remote-debugging-pipe'));

@@ -80,7 +80,7 @@ test('QUICKREF commands, cited headings and size stay current',async()=>{
   const cited=[...quickref.slice(quickref.indexOf('## Read the full docs first for')).matchAll(/"([^"]+)"/g)].map(match=>match[1].replace(/\s+/g,' '));
   assert(cited.length>=10);
   for(const heading of cited)assert(headings.has(heading),`QUICKREF cites missing heading "${heading}"`);
-  assert(Buffer.byteLength(quickref)<=9*1024,`QUICKREF.md is ${Buffer.byteLength(quickref)} bytes`);
+  assert(Buffer.byteLength(quickref)<=14*1024,`QUICKREF.md is ${Buffer.byteLength(quickref)} bytes`);
   assert.doesNotMatch(quickref,/\d+\.\d+\.\d+/);
 });
 

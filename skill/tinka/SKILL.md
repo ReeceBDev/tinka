@@ -1,6 +1,6 @@
 ---
 name: tinka
-description: Install or update Tinka in a project, and use a project's Tinka boards when TINKA.md or tinka/project.json is present. Trigger whenever the user asks to install, set up, restore or update Tinka, mentions Tinka or board comments, or wants explorations, alternatives to compare, designs, mockups, prototypes, diagrams or review rounds shown on a project's Tinka boards.
+description: Install or update Tinka in a project, and use a project's Tinka boards when TINKA.md or tinka/project.json is present. Trigger whenever the user asks to install, set up, restore or update Tinka, mentions Tinka or board comments, is brainstorming, planning, weighing a choice or thinking something through in a project that has Tinka, or wants explorations, alternatives to compare, designs, mockups, prototypes, diagrams or review rounds shown on a project's Tinka boards.
 ---
 
 # Tinka
@@ -11,7 +11,7 @@ Tinka is never version-pinned. It checks once a day for new releases, surfaces a
 
 Read the project's `AGENTS.md` and `TINKA.md` first, then the installed app's `tinka/app/docs/QUICKREF.md` (on an install without it, `tinka/app/docs/AGENT.md`). Open `AGENT.md` or `PROTOCOL.md` only for the tasks the quick reference's last section names, and a board's `AGENTS.md` only if one exists.
 
-In a project with Tinka, boards are the expected place for explorations, alternatives to compare, designs, mockups, prototypes, diagrams, review rounds, and visual work worth finding again: put the work on a board and give the user the direct Tinka `link` from each changing tool result (not just Home or the board), in addition to showing it the usual way in the conversation. Board links open only on this computer (`127.0.0.1`), so when the user may be away (such as on a phone) or wants to see it immediately, also send a picture with the link (`item shot` or `board overview`; see `docs/AGENT.md`). Tinka assists your workflow and never overrides what the user asks for.
+In a project with Tinka, boards are the expected place for explorations, alternatives to compare, designs, mockups, prototypes, diagrams, review rounds, and visual work worth finding again: put the work on a board and give the user its direct Tinka `link` whenever you mention it (not just Home or the board; `cli.mjs link FILE_OR_TITLE` finds it again), in addition to showing it the usual way in the conversation. Board links open only on this computer (`127.0.0.1`), so when the user may be away (such as on a phone) or wants to see it immediately, also send a picture with the link (`item shot` or `board overview`; see `docs/AGENT.md`). Tinka assists your workflow and never overrides what the user asks for.
 
 ### Tinkas vs. Tinka tools
 

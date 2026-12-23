@@ -169,13 +169,14 @@ An HTML item renders as a page at `--width` CSS pixels (default 1280, 320–2560
 is a phone) at twice the pixels (`--scale 1` for plain), down to 4000 CSS pixels of
 its height (`--height` to choose); an image keeps its own size (at most 4000 pixels
 a side); a document shows as Tinka's reader shows it, without its controls; a note
-or idea as a card. It prints the item's Tinka link (`--board` chooses which board's),
+or idea as a card. It prints the item's Tinka link first (`--board` chooses which board's),
 uses the same headless browser and limits as an overview, and never overwrites a
 file. Remote web pages are not loaded; a local app item is, when it is answering.
 
 When this project's running server is verified, every tool call that changes a
 board also returns `link`, the direct Tinka link to what it added or changed (`URL/boards/BOARD/#items/PLACEMENT` opens that Tinka;
-several changed Tinkas also get `links`). Agents give the user that link, and
+several changed Tinkas also get `links`). Searches carry `link` too, and `cli.mjs link
+FILE_OR_TITLE --config PATH` finds it again. Agents give the user that link, and
 when the user is away from this computer, a picture with it. If its remembered
 port cannot be verified, the saved change instead returns `linkPath` and
 `startCommand`: run that command, then use the actual URL it prints plus the

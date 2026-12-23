@@ -26,26 +26,21 @@ test('the managed block routes visual work and verifies the current instance con
   assert.equal(TINKA_END,'<!-- tinka:end -->');
   assert(TINKA_SECTION.split('\n').length<=24);
   assert.match(TINKA_SECTION,/^## Tinka\n/);
-  // Tinkas vs. Tinka tools orientation names item.create and the 7 board tools.
-  assert.match(TINKA_SECTION,/Use `item\.create` for real Tinkas/);
-  for(const tool of ['text.create','sticky.create','arrow.create','sticker.create','region.create','container.create','shape.create']){
-    assert(TINKA_SECTION.includes(`\`${tool}\``),`TINKA_SECTION missing ${tool}`);
-  }
-  assert.match(TINKA_SECTION,/rather than wrapping prose in Tinka cards/);
+  // When to open a board, unasked, and where the instructions are.
+  assert.match(TINKA_SECTION,/Use them without being asked/);
+  assert.match(TINKA_SECTION,/"Thinking together on a board" in `tinka\/app\/docs\/QUICKREF\.md`/);
+  assert.match(TINKA_SECTION,/`tinka\/app\/docs\/KINDS\.md` says where/);
   // The board is added to the usual way of showing work, not substituted for it.
-  assert.match(TINKA_SECTION,/add it to a board as well as showing\nit the way you otherwise would/);
-  // The direct link to what changed, with the reason, as a firm habit.
-  assert.match(TINKA_SECTION,/Always\ngive the user the Tinka link to exactly what you added or changed \(the `link` in each tool\nresult\), not just the board or Home; it lets them review and decide fast\./);
-  // A picture is a suggestion for when the user may be away or just needs to see it.
-  assert.match(TINKA_SECTION,/may be away \(on a phone, say\) or just needs to see it, consider\nalso sending a picture with the link \(`item shot` or `board overview`/);
+  assert.match(TINKA_SECTION,/add\s+it to a board as well as showing it the usual way/);
+  // The link goes with every mention, also of a helper's work.
+  assert.match(TINKA_SECTION,/Whenever you mention something on a board, in any message[^.]*give its own\nTinka link\./);
+  assert.match(TINKA_SECTION,/never a file path or image link/);
+  assert.match(TINKA_SECTION,/Links open only on this computer/);
   assert.doesNotMatch(TINKA_SECTION,/instead of/);
-  assert.match(TINKA_SECTION,/open only on\sthis computer/);
   assert.match(TINKA_SECTION,/\[TINKA\.md\]\(TINKA\.md\)/);
-  assert.match(TINKA_SECTION,/Whenever opening or returning to boards, run this project's config-specific `start`/);
-  assert.match(TINKA_SECTION,/even if a saved URL answers/);
-  assert.match(TINKA_SECTION,/canonical config path, boards root and project label/);
-  assert.match(TINKA_SECTION,/`linkPath` with `startCommand`/);
-  assert.match(TINKA_SECTION,/Relay any port-collision notice and the new URL/);
+  assert.match(TINKA_SECTION,/run this project's `start` command from TINKA\.md, even if a saved URL answers/);
+  assert.match(TINKA_SECTION,/config path, boards root and project label/);
+  assert.match(TINKA_SECTION,/full path of a v22\+ one/);
 });
 
 test('setup adds the block to AGENTS.md only; CLAUDE.md is never written',async()=>{
@@ -219,12 +214,10 @@ Keep comparison notes concise and link to the exact placement.`;
     assert.match(text,/canonical config path, boards root\nand project label/);
     assert.match(text,/remembered port was occupied and selects a new URL/);
     assert.match(text,/### Tinkas vs\. Tinka tools\n/);
-    assert.match(text,/Reserve `item\.create` for real Tinkas/);
-    for(const tool of ['text.create','sticky.create','arrow.create','sticker.create','region.create','container.create','shape.create']){
-      assert(text.includes(`\`${tool}\``),`TINKA.md missing ${tool}`);
-    }
+    assert.match(text,/`item\.create`\. Short words go straight on the board\./);
+    assert.match(text,/"Thinking together on a board" in the quick reference/);
     assert.match(text,/`linkPath` and `startCommand` without a full `link`/);
-    assert.match(text,/## Share what you add or change\n\nGive the user the Tinka link to exactly what you added or changed\. Tool results\nthat change a board carry it as `link`/);
+    assert.match(text,/## Give the link\n\nWhenever you mention something that is on a board, give its Tinka link/);
     assert.match(text,/node tinka\/app\/cli\.mjs item shot ITEM_ID --config tinka\/local\/config\.json --out \/absolute\/shot\.png/);
     assert.match(text,/node tinka\/app\/cli\.mjs board overview BOARD_ID --config tinka\/local\/config\.json --out/);
     assert.match(text,/`--width 390` for a phone-sized page/);

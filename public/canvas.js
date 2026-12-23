@@ -2529,6 +2529,11 @@ async function openBoardView() {
   const requested = parseHash();
   if (requested.view === 'experiment') {
     const concept = all.find(item => item.key === requested.key) || graph?.ownerConcept(requested.key) || graph?.aliasConcept(requested.key);
+    // An older link to a board's tile: open the board, not the tile's empty page.
+    if (concept?.graphItem?.childBoardId && !concept.graphItem.content) {
+      location.replace(`/boards/${encodeURIComponent(concept.graphItem.childBoardId)}/`);
+      return;
+    }
     currentRound = concept?.row || 0;
     renderNav();
     jump(concept.key);

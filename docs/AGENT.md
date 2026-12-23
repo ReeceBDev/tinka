@@ -74,9 +74,13 @@ Keep a clear boundary between **Tinkas** (the work you are showing) and **Tinka 
     - `container.create` — auto-layout `vertical`, `horizontal`, or `grid` stacks for Text blocks, shapes, and Tinka placements.
     - `shape.create` — flowchart shapes (`rounded`, `diamond`, `ellipse`, `rectangle`) with centered labels.
 
-**Rule of thumb:** Never wrap a board intro, caption, checklist, or `"Still building…"` status note inside a Tinka card (`item.create`). Put it directly on the board with `text.create` or `sticky.create`, and reserve `item.create` for real artifacts.
+**Rule of thumb:** Never wrap a board intro, caption or status note inside a Tinka card (`item.create`): put it straight on the board, and keep it short. Reserve `item.create` for real artifacts.
 
 ## Showing visual work
+
+To think something through with the user (a brainstorm, a plan, a choice), follow
+"Thinking together on a board" in the [quick reference](QUICKREF.md). To add to a
+board, [KINDS.md](KINDS.md) says where things go.
 
 In a project with Tinka, boards are the expected place for explorations,
 alternatives to compare, designs, mockups, prototypes, illustrations, diagrams,
@@ -114,10 +118,13 @@ markers; put project-owned guidance outside them.
 
 ### Share the link, and a picture when useful
 
-Always give the user the Tinka link to exactly what you added or changed; it lets
-them review and decide fast. Every changing tool call (and `workspace op` and
+Whenever you mention something that is on a board, in any message, give its own
+Tinka link, so the user can review and decide fast. Find it again with
+`node tinka/app/cli.mjs link FILE_OR_TITLE --config tinka/local/config.json`.
+Ask helpers for the link of everything they make, and pass it on. Every changing tool call (and `workspace op` and
 `status`) returns it as `link`. For one Tinka it is
-`URL/boards/BOARD_ID/#items/PLACEMENT_ID`, which opens that Tinka on its board;
+`URL/boards/BOARD_ID/#items/PLACEMENT_ID`, which opens that Tinka on its board
+(for a board it is `URL/boards/BOARD_ID/`);
 leaving it lands on its tile. When a call changes several Tinkas, `link` is the
 board and `links` lists each one (at most 20); an item on several boards gets its
 first place as `link` and every place in `links`. Board-only changes return the
@@ -152,7 +159,7 @@ without its controls; a note or title-only idea as a card. An item whose only
 content is its board points you to `board overview`. A remote web page is not
 loaded; give the item a saved preview image instead. A local app item
 (`http://127.0.0.1:…`) is loaded only if it is answering. `--appearance dark`
-asks the page for its dark look. It prints the item's Tinka link (`--board` picks
+asks the page for its dark look. It prints the item's Tinka link first (`--board` picks
 which board's), uses the same headless browser as `board overview`, never
 overwrites a file and usually takes a few seconds. Save it wherever your chat
 tool can send it; it is a copy for the conversation, not project material.

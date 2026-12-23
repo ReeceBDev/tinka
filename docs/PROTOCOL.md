@@ -568,14 +568,17 @@ origin guards. files.import takes local paths through CLI only, opens regular
 files with byte limits before reading, and uses the existing import transaction.
 Browser file imports retain the multipart route. Existing operations remain.
 A changing tool call's response adds `link`, the direct Tinka link to what it
-added or changed (`/boards/BOARD/#items/PLACEMENT` for one Tinka, the board for
+added or changed (`/boards/BOARD/#items/PLACEMENT` for one Tinka, its own board's
+link for an item that is only a board, the board for
 board-level changes), plus `links` when it changed several; `revision` and
 `result` are unchanged. `workspace op` adds the same; POST `/api/operations` does not.
 Absolute tool links require a bounded matching health-identity check. When stopped
 or a foreign listener occupies the remembered port, the committed result carries
 `linkPath`/`linkPaths`, `startCommand` and `linkWarning` instead. Run startCommand
 and append the relative path to its actual URL; do not repeat the mutation. Inbox
-reads use the same check and return relative thread paths while unverified.
+reads use the same check and return relative thread paths while unverified. So do
+`workspace.search`, `workspace.recent`, `item.get` and `board.get`, whose results
+carry `link` (or `linkPath`).
 
 workspace.search accepts query, fields title/description, kind items/boards/all,
 withinBoardId, recursive, createdAfter/Before, updatedAfter/Before, sort
