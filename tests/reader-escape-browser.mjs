@@ -62,6 +62,13 @@ try {
     const note=page.locator('#reader-note');await page.locator('#notes-toggle').click();await note.waitFor();await note.click();await page.keyboard.type('Typed here');assert.match(await note.inputValue(),/Typed here/);
     await esc();assert.equal(await note.isVisible(),false);assert.equal(await dialog.isVisible(),true);await esc();assert.equal(await peek.isVisible(),false);assert.equal(await dialog.isVisible(),true);
   });
+  await run('⌘Z after a click on the bar reaches the page; not with a menu open','peek',async({page,inner})=>{
+    await inner.evaluate(()=>{window.undos=0;addEventListener('keydown',e=>{if(e.key==='z'&&(e.metaKey||e.ctrlKey))window.undos++;});});
+    const undos=()=>inner.evaluate(()=>window.undos),press=async()=>{await page.waitForTimeout(80);await page.keyboard.press('ControlOrMeta+z');};
+    await zoomIn(page);await press();assert.equal(await undos(),1,'after zoom');
+    const bar=await page.locator('#reader-dialog header').first().boundingBox();await page.mouse.click(bar.x+bar.width/2,bar.y+bar.height/2);await press();assert.equal(await undos(),2,'after the empty bar');
+    await page.locator('#reader-zoom-toggle').click();await press();assert.equal(await undos(),2,'a menu keeps the keyboard');
+  });
   await run('Tab users keep their place','peek',async({page})=>{
     await zoomIn(page);await page.evaluate(()=>document.querySelector('#reader-zoom-menu')?.previousElementSibling?.focus?.());
     await page.locator('#reader-dialog button:visible').first().focus();await page.keyboard.press('Tab');const before=await page.evaluate(()=>document.activeElement.outerHTML.slice(0,80));

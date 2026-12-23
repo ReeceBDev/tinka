@@ -20,6 +20,7 @@ import {isMacPlatform, readerCommand, stepModifierLabel} from './reader-keys.js'
 import {boardStepCommand, boardStepTarget, isSteppable} from './board-step.js';
 import {stepSequence} from './reading-order.js';
 import {quietPointerFocus} from './pointer-focus.js';
+import {readerFocus} from './reader-focus.js';
 import {voteTotals} from './feedback.js';
 import {fileVersion, fileVersions, modifiedTime, nearbyFileVersions} from './version-stack.js';
 
@@ -1448,6 +1449,12 @@ function landFromChild() {
 }
 addEventListener('pageshow', event => { if (event.persisted) landFromChild(); });
 
+// What of Tinka's own is open over the page and keeps the keyboard after a click on the bar.
+if (readerFocus) readerFocus.busy = () => {
+  const feedback = graph?.feedback;
+  return !!(feedback?.ballot || feedback?.pointMode || feedback?.visible || readerPath.isOpen || !$('reader-zoom-menu').hidden || !readerInfo.hidden ||
+    (projectNavigator?.isOpen && projectNavigator.hostEl) || (notesOpen && $('notes-panel').contains(document.activeElement)));
+};
 // Escape pressed while Tinka's own bar has the keyboard (after a click on the title or the zoom, or
 // before the page was touched at all): the opened page is asked first, exactly as if it had been
 // pressed there, so a peek or menu inside it closes before the page itself. It answers at once, by

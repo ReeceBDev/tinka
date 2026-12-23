@@ -12,6 +12,11 @@
 // A click on a non-focusable spot of the header (which would leave focus on <body>)
 // lands on Tinka's canvas instead, so the plain keys keep working there too.
 //
+// The other way round: a mouse or touch click on Tinka's bar while the person was working in the
+// content takes the keyboard from it, so its ⌘Z and other keys went nowhere. Once that click has done
+// its work the content has the keyboard again. Not while the click left a menu, field or panel of
+// Tinka's open, not after a step to other content, and not for someone who moves with Tab.
+//
 // Rings: focus handed back here is not a keyboard move, so it never lights a ring. The
 // canvas shows its ring only when Tab brought focus to it (data-tab-focus); a control
 // that was clicked keeps its quiet, click-focused state (pointer-focus.js's
@@ -20,6 +25,8 @@ const WATCHED = Symbol('tinka-reader-focus');
 
 export function keepTinkaFocus({ dialog, frame, stage }) {
   let hold = false;
+  // `busy`: whether Tinka shows something of its own that needs the keyboard (set by canvas.js).
+  const api = { get holding() { return hold; }, release: () => release(), busy: () => false };
   let last = null;
   let lastQuiet = false;
   let tabbing = false;
@@ -53,6 +60,32 @@ export function keepTinkaFocus({ dialog, frame, stage }) {
   };
   const later = () => setTimeout(reclaim, 0);
   const release = () => { hold = false; };
+
+  let page = null; // The window inside the content that had the keyboard when the bar was pressed.
+  let returned = false;
+  const pageWithKeys = () => {
+    if (document.activeElement !== frame) return null;
+    let element = frame, win = null;
+    while (element?.tagName === 'IFRAME') {
+      try { if (!element.contentDocument) return null; win = element.contentWindow; element = win.document.activeElement; } catch { return null; }
+    }
+    return win;
+  };
+  const FIELD = 'input:not([type=range],[type=checkbox],[type=radio]),textarea,select,[contenteditable]:not([contenteditable="false"])';
+  addEventListener('pointerdown', event => {
+    returned = false;
+    page = dialog.open && dialog.contains(event.target) ? pageWithKeys() : null;
+  }, true);
+  addEventListener('keydown', () => { page = null; }, true);
+  addEventListener('click', event => {
+    if (!event.detail || !page) return;
+    setTimeout(() => {
+      const win = page; page = null;
+      if (!win || win.closed || !dialog.open || document.activeElement === frame || document.activeElement?.matches(FIELD) ||
+        document.querySelector('dialog.workspace-dialog[open]') || api.busy()) return;
+      release(); returned = true; win.focus();
+    }, 0);
+  });
   const arm = () => { if (dialog.open && document.activeElement !== frame) hold = true; };
 
   // Clicking the header's background focuses the dialog itself (or, elsewhere, <body>):
@@ -87,7 +120,11 @@ export function keepTinkaFocus({ dialog, frame, stage }) {
     win.addEventListener('pointerdown', release, true);
     win.addEventListener('focus', later, true);
     // Tinka replacing the content (a step, a version, Reload) while Tinka has focus.
-    if (top) win.addEventListener('pagehide', arm);
+    if (top) win.addEventListener('pagehide', () => {
+      // The click was a step to other content: Tinka keeps the keys for the next one.
+      if (returned) { returned = false; if (dialog.open) target().focus({ preventScroll: true }); }
+      page = null; arm();
+    });
     doc.addEventListener('load', event => { if (event.target?.tagName === 'IFRAME') { watch(event.target, false); later(); } }, true);
     for (const inner of doc.querySelectorAll('iframe')) watch(inner, false);
   };
@@ -97,10 +134,10 @@ export function keepTinkaFocus({ dialog, frame, stage }) {
     reclaim();
     later();
   });
-  return { get holding() { return hold; }, release };
+  return api;
 }
 
 const dialog = typeof document !== 'undefined' && document.getElementById('reader-dialog');
 const frame = dialog && document.getElementById('active-reader');
 const stage = dialog && document.getElementById('reader-stage');
-if (dialog && frame && stage) keepTinkaFocus({ dialog, frame, stage });
+export const readerFocus = dialog && frame && stage ? keepTinkaFocus({ dialog, frame, stage }) : null;
