@@ -44,12 +44,12 @@ try{
   const page=await browser.newPage({viewport:{width:1440,height:960},colorScheme:'dark'});page.on('pageerror',e=>errors.push(e.message));
   await page.goto(base+'/');await page.locator('.board-card').first().waitFor();
   assert.equal(await page.locator('html').getAttribute('data-appearance'),'light');
-  const homeAppearance=page.getByRole('combobox',{name:'Appearance'});
-  assert.equal(await homeAppearance.inputValue(),'light');
-  await homeAppearance.selectOption('dark');
+  const homeAppearance=()=>page.locator('#project-menu [data-appearance-set][aria-pressed=true]').getAttribute('data-appearance-set');
+  assert.equal(await homeAppearance(),'light');
+  await page.locator('#project-menu-button').click();await page.locator('#project-menu [data-appearance-set=dark]').click();
   await page.reload();await page.locator('.board-card').first().waitFor();
   assert.equal(await page.locator('html').getAttribute('data-appearance'),'dark');
-  assert.equal(await homeAppearance.inputValue(),'dark');
+  assert.equal(await homeAppearance(),'dark');
   await page.screenshot({path:path.join(evidence,'home-dark.png')});
   // Preview launch buttons cover the artwork. Their hover backgrounds must
   // remain translucent in both appearances, including the legacy viewer.
@@ -115,7 +115,7 @@ try{
   await openItemDetails(page.locator(`[data-placement="${placements.town}"] [data-item-controls]`));await page.screenshot({path:path.join(evidence,'item-popup-dark-narrow.png')});await page.locator('[data-context-close]').click();
   await page.getByRole('button',{name:'Recent and find',exact:true}).click();await page.locator('#project-navigator').waitFor({state:'visible'});await page.locator('.navigator-row .navigator-when').first().waitFor();await check('.navigator-row .navigator-when','#project-navigator');
   await page.screenshot({path:path.join(evidence,'navigator-dark-narrow.png')});await page.keyboard.press('Escape');
-  await page.goto(base+'/');assert.equal(await page.getByRole('combobox',{name:'Appearance'}).inputValue(),'system');
+  await page.goto(base+'/');assert.equal(await homeAppearance(),'system');
   assert.deepEqual(errors,[]);
   await writeFile(path.join(evidence,'appearance-report.json'),JSON.stringify({passed:true,contrasts,checks:['system/light/dark persistence','mixed building and review cards','explicit white and dark paper','popup field text and boundary','authored media retains source colors','home and navigator','normal and narrow'],errors},null,2));
   console.log(JSON.stringify({passed:true,evidence,contrasts,errors}));

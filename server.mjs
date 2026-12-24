@@ -2,6 +2,7 @@ import http from 'node:http';
 import {newestBoardsFirst} from './public/board-order.js';
 import {open,realpath,readFile} from 'node:fs/promises';
 import path from 'node:path';
+import {pipeline} from 'node:stream/promises';
 import {fileURLToPath} from 'node:url';
 import {boardResponse,discoverBoards,loadBoard,readNotes,writeNotes} from './lib/boards.mjs';
 import {loadConfig,publicConfig,VERSION,PORT_MIN,PORT_MAX,PORT_ATTEMPTS,portCandidates,savePort} from './lib/config.mjs';
@@ -25,6 +26,7 @@ import {createUpdateService} from './lib/update-browser.mjs';
 import {createInboxWaiter} from './lib/inbox-wait.mjs';
 import {createPictureService,pictureFile,picturesRoot} from './lib/pictures.mjs';
 import {runtimeProof} from './lib/runtime.mjs';
+import {answersWeb} from './lib/web-request.mjs';
 
 const appRoot=path.dirname(fileURLToPath(import.meta.url));
 const publicRoot=path.join(appRoot,'public');
@@ -46,7 +48,7 @@ export function closeAppServer(server){
 }
 function sendJson(res,status,value){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8',...noStore});res.end(JSON.stringify(value));}
 function decodeSegment(value){try{return decodeURIComponent(value);}catch{throw new HttpError(400,'Invalid URL encoding.');}}
-function sendError(res,error){if(res.headersSent){res.destroy();return;}const status=Number.isInteger(error.status)&&error.status>=400&&error.status<=599?error.status:500;sendJson(res,status,{error:status===500?'Request failed.':error.message,...(error.revision!==undefined?{revision:error.revision}:{}),...(typeof error.currentRevision==='string'?{currentRevision:error.currentRevision}:{}),...(['WORKSPACE_REVISION_CHANGED','GUARDED_BASELINE_INVALID','GUARDED_PRECONDITION_CHANGED','WORKSPACE_BUSY'].includes(error.code)?{code:error.code}:{}),...(error.conflict?{conflict:error.conflict}:{})});}
+function sendError(res,error){if(res.headersSent){res.destroy();return;}const status=Number.isInteger(error.status)&&error.status>=400&&error.status<=599?error.status:500;sendJson(res,status,{error:status===500?'Request failed.':error.message,...(error.revision!==undefined?{revision:error.revision}:{}),...(typeof error.currentRevision==='string'?{currentRevision:error.currentRevision}:{}),...(['WORKSPACE_REVISION_CHANGED','GUARDED_BASELINE_INVALID','GUARDED_PRECONDITION_CHANGED','WORKSPACE_BUSY','UNDO_REFUSED','NEWER_THINGS_HIDDEN'].includes(error.code)?{code:error.code}:{}),...(error.conflict?{conflict:error.conflict}:{})});}
 async function requestJson(req){
   if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']||''))throw new HttpError(415,'Content-Type must be application/json.');
   let total=0;const chunks=[];
@@ -96,16 +98,35 @@ async function boardCatalog(config){
 // that was opened, so it is the old or the new one. A file written in place is read again until it
 // has been still for a moment. (A writer that pauses longer than that cannot be told from one that
 // is done, and a file that never rests is sent as it is after two seconds. An empty file has probably
-// just been cleared to be written, so it gets a second.) Large files are streamed.
-const SETTLE=60,EMPTY=1000,WHOLE=8*1024*1024;
-async function openSettled(file){
+// just been cleared to be written, so it gets a second.)
+// What a page is made of is read whole before the first byte goes out. So is a picture, as long as all
+// those on their way together fit in ROOM; a board of photographs does not fill the memory. The others,
+// films and other large files are sent in pieces: if one changes on the way, its last piece is held back
+// and the connection ends, so nobody takes it for complete.
+const SETTLE=60,EMPTY=1000,WHOLE=8*1024*1024,SMALL=256*1024,PIECE=256*1024,ROOM=64*1024*1024;
+let held=0;
+function roomFor(res,file,size){
+  if(size<=SMALL||pageText(file))return true;
+  if(size>WHOLE||held+size>ROOM||res.closed)return false;
+  held+=size;res.once('close',()=>{held-=size;});return true;
+}
+const pageText=file=>/^(text\/|application\/(json|wasm)|image\/svg)/.test(types[path.extname(file).toLowerCase()]||'');
+async function* pieces({handle,rest},start,end){
+  for(let at=start;at<=end;){
+    const length=Math.min(PIECE,end-at+1),{bytesRead,buffer}=await handle.read(Buffer.allocUnsafeSlow(length),0,length,at);
+    if(rest&&at+bytesRead>end){const now=await handle.stat();if(now.mtimeMs!==rest.mtimeMs||now.size!==rest.size)throw Error('Changed while it was sent.');}
+    if(!bytesRead)throw Error('Shorter than it was.');
+    at+=bytesRead;yield buffer.subarray(0,bytesRead);
+  }
+}
+async function openSettled(file,whole){
   for(const until=Date.now()+2000;;){
     const handle=await open(file,'r');
     try{
       const before=await handle.stat(),age=Date.now()-before.mtimeMs,last=Date.now()>=until;
       // Just written, a file can seem a moment younger than now; far in the future is only a wrong clock.
       if(last||age<-1000||age>=(before.size?SETTLE:EMPTY)){
-        if(before.size>WHOLE)return {handle,size:before.size};
+        if(before.size>(whole?WHOLE:SMALL))return {handle,size:before.size,rest:last?null:before};
         const body=await handle.readFile(),after=await handle.stat();
         if(last||after.mtimeMs===before.mtimeMs&&after.size===before.size&&body.length===before.size){await handle.close();return {body,size:body.length};}
       }
@@ -115,10 +136,10 @@ async function openSettled(file){
 }
 async function sendFile(req,res,root,relative,{url=null,cache='no-cache'}={}){
   const file=await existingInside(root,relative);
-  const {body:whole,handle,size}=req.method==='HEAD'?{size:file.stat.size}:await openSettled(file.path);
+  const {body:whole,handle,size,rest}=req.method==='HEAD'?{size:file.stat.size}:await openSettled(file.path,roomFor(res,file.path,file.stat.size));
   const send=(start,end)=>{
     if(whole){res.end(whole.subarray(start,end+1));return;}
-    handle.createReadStream({start,end}).on('error',()=>res.destroy()).pipe(res).on('close',()=>handle.close().catch(()=>{}));
+    pipeline(pieces({handle,rest},start,end),res).catch(()=>res.destroy()).finally(()=>handle.close().catch(()=>{}));
   };
   try{
   const headers={'Content-Type':types[path.extname(file.path).toLowerCase()]||'application/octet-stream','X-Content-Type-Options':'nosniff','Cache-Control':cache,'Accept-Ranges':'bytes'};
@@ -166,7 +187,7 @@ export function createAppServer(config,{updates=createUpdateService(config),runt
   }});
   const inbox=createInboxWaiter(config,{onPresence:value=>push.presence(value)});
   const pictures=createPictureService(config,{base:()=>`http://127.0.0.1:${server.address().port}/`});
-  const server=http.createServer(async(req,res)=>{
+  const server=http.createServer(answersWeb(async(req,res)=>{
     let settled;const task=new Promise(resolve=>settled=resolve);server.activeRequests.add(task);
     // close() removes currently idle sockets. An accepted request can become
     // idle later, after its complete response (and any metadata write) drains.
@@ -342,7 +363,7 @@ export function createAppServer(config,{updates=createUpdateService(config),runt
       throw new HttpError(404,'Not found.');
     }catch(error){sendError(res,error);}
     finally{server.activeRequests.delete(task);settled();}
-  });
+  }));
   server.activeRequests=new Set();
   server.pictures=pictures;server.pushHub=push;server.inboxWaiter=inbox;server.once('close',()=>push.close());
   return server;

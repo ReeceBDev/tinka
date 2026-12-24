@@ -1,9 +1,10 @@
+import {whereYouWere, everythingOpened, openedURL, previewOf} from './read-places.js';
 import {WorkspaceClient} from './workspace.js';
 import {navigationGraph, navigationRows} from './navigator-graph.js';
 import {reconcileChildren} from './reconcile.js';
 import {everyMinute, installDateTooltip} from './relative-dates.js';
 import {PictureFrames} from './navigator-pictures.js';
-import {svg, ICON, recentMarkup, hereMarkup, resultsMarkup, nothingMarkup, treeMarkup} from './navigator-rows.js';
+import {svg, ICON, recentMarkup, openedMarkup, hereMarkup, resultsMarkup, nothingMarkup, treeMarkup} from './navigator-rows.js';
 // Left is where: one panel for what changed last, what is on this board, every board, and search.
 //   closed  nothing shows
 //   peek    opened by resting the pointer on the icon; leaving closes it; it never takes the focus
@@ -47,9 +48,9 @@ export class ProjectNavigator {
     const panel = this.panel = document.createElement('aside');
     panel.id = 'project-navigator'; panel.className = 'project-navigator'; panel.hidden = true; panel.dataset.state = 'closed';
     panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'false'); panel.setAttribute('aria-label', NAME);
-    panel.innerHTML = `<div class="navigator-head"><label class="navigator-search"><span class="sr-only">Find a board or Tinka by name, description or place</span>${svg(ICON.search)}<input id="navigator-query" class="tk-field" type="search" maxlength="500" placeholder="Find a board or Tinka" autocomplete="off" spellcheck="false" aria-controls="navigator-content"><kbd class="tk-kbd" aria-hidden="true">${SHORTCUT}</kbd></label><button type="button" class="tk-btn tk-icon navigator-pin" data-nav-pin aria-pressed="false" aria-label="Keep open" title="Keep open beside the board">${svg(ICON.pin)}</button></div>
+    panel.innerHTML = `<div class="navigator-head"><label class="navigator-search"><span class="sr-only">Find a board, a thing or words</span>${svg(ICON.search)}<input id="navigator-query" class="tk-field" type="search" maxlength="500" placeholder="Find a board, a thing or words" autocomplete="off" spellcheck="false" aria-controls="navigator-content"><kbd class="tk-kbd" aria-hidden="true">${SHORTCUT}</kbd></label><button type="button" class="tk-btn tk-icon navigator-pin" data-nav-pin aria-pressed="false" aria-label="Keep open" title="Keep open beside the board">${svg(ICON.pin)}</button></div>
       <div class="navigator-views tk-seg" role="group"></div><p class="sr-only navigator-status" role="status"></p>
-      <div class="navigator-content" id="navigator-content">${['recent', 'here', 'tree', 'find'].map(name => `<div data-nav-list="${name}" hidden></div>`).join('')}</div>`;
+      <div class="navigator-content" id="navigator-content">${['recent', 'opened', 'here', 'tree', 'find'].map(name => `<div data-nav-list="${name}" hidden></div>`).join('')}</div>`;
     document.body.append(panel); current = this;
     this.query = panel.querySelector('#navigator-query'); this.views = panel.querySelector('.navigator-views');
     this.content = panel.querySelector('.navigator-content'); this.status = panel.querySelector('[role=status]'); this.pin = panel.querySelector('[data-nav-pin]');
@@ -58,7 +59,11 @@ export class ProjectNavigator {
     installDateTooltip();
     everyMinute(() => { if (this.isOpen) { this.render(); if (this.dockedNow() && !document.hidden) this.changed(); } });
     this.bindPanel(); this.bindPointer(); this.bindKeys();
-    document.addEventListener('tinka:navigator-open', () => { if (!this.modalOpen()) this.focusSearch(); });
+    document.addEventListener('tinka:navigator-open', event => {
+      if (this.modalOpen()) return;
+      if (event.detail?.view) this.show(event.detail.view);
+      this.focusSearch();
+    });
     document.addEventListener('tinka:selection', event => {
       const {boardId, placementIds} = event.detail || {};
       if (!this.boardId || boardId != null && boardId !== this.boardId) return;
@@ -124,6 +129,7 @@ export class ProjectNavigator {
     const along = (y - b.top) / (p.top - b.top);
     return y >= b.top - 4 && y < p.top && x <= b.right + 6 + (p.right - b.right) * Math.max(.25, along) + 14 ? 'aim' : 'out';
   }
+  show(view) { this.view = view; this.failure = null; if (this.isOpen) { this.render({top:true}); void this.fill(); } }
   hold() { clearTimeout(this.leaveTimer); this.leaveTimer = null; if (this.state === 'peek') this.setState('held'); }
   setState(state) { this.state = this.panel.dataset.state = state; }
   toggles() { return [this.button, this.hostButton].filter(Boolean); }
@@ -184,7 +190,7 @@ export class ProjectNavigator {
   restore() {
     const saved = read(sessionStorage, this.storageKey, null);
     if (!saved || typeof saved !== 'object') return;
-    this.view = ['recent', 'tree'].includes(saved.view) || saved.view === 'here' && this.boardId ? saved.view : 'recent';
+    this.view = ['recent', 'opened', 'tree'].includes(saved.view) || saved.view === 'here' && this.boardId ? saved.view : 'recent';
     this.query.value = typeof saved.query === 'string' ? saved.query : ''; this.filter = ['boards', 'items'].includes(saved.filter) || saved.filter === 'here' && this.boardId ? saved.filter : 'all';
     if (Array.isArray(saved.unfolded)) this.unfolded = new Set(saved.unfolded); if (Array.isArray(saved.runs)) this.openRuns = new Set(saved.runs);
     this.scrollTo = Number(saved.scroll) || 0;
@@ -211,10 +217,12 @@ export class ProjectNavigator {
     return this.loading[view] ||= (async () => {
       try {
         if (view === 'recent') {
-          const [list, legacy] = await Promise.all([this.pages({group:'board', limit:PAGE}, 2000), this.legacy()]);
+          const [list, legacy, places] = await Promise.all([this.pages({group:'board', limit:PAGE}, 2000), this.legacy(), whereYouWere(this.client, this.config.workspaceId, {skip:this.boardId}).catch(() => [])]);
+          this.data.places = places;
           const older = legacy.map(board => ({board:{id:board.id, title:board.title, trail:[], drawnCount:0}, changed:board.changed || {}, total:0, rows:[], placementIds:[]}));
           this.data.recent = older.length ? [...(list.entries || []), ...older].sort((a, b) => (Date.parse(b.changed.at) || 0) - (Date.parse(a.changed.at) || 0)) : list.entries || [];
-        } else if (view === 'here') this.data.here = (await this.pages({kind:'here', boardId:this.boardId, limit:PAGE}, HERE_MAX)).results.filter(row => !(row.type === 'board' && row.id === this.boardId));
+        } else if (view === 'opened') this.data.opened = (await everythingOpened(this.client, this.config.workspaceId)).map(entry => ({...entry, changed:{at:new Date(entry.at).toISOString()}, preview:previewOf(entry.item), url:openedURL(entry)}));
+        else if (view === 'here') this.data.here = (await this.pages({kind:'here', boardId:this.boardId, limit:PAGE}, HERE_MAX)).results.filter(row => !(row.type === 'board' && row.id === this.boardId));
         else {
           const [snapshot, legacy] = await Promise.all([this.client.get('/api/workspace?view=graph&covers=0'), this.legacy()]);
           const graph = navigationGraph(snapshot, legacy), name = id => graph.boards.get(id)?.title || '', by = (a, b) => name(a).localeCompare(name(b), undefined, {numeric:true, sensitivity:'base'});
@@ -277,7 +285,8 @@ export class ProjectNavigator {
     let html = null, said = '';
     if (this.failure) { html = '<div class="navigator-none"><p>This list could not be loaded.</p><p><button type="button" class="tk-btn tk-sm tk-tonal" data-nav-row data-nav-retry>Try again</button></p></div>'; said = 'The list could not be loaded.'; }
     else if (finding) { const {rows, terms, more, query, words, counts} = this.results; html = rows.length ? resultsMarkup(rows, {boardId:this.boardId, terms, more, listing:this.filter === 'here'}) : nothingMarkup(query, words); said = `${count(counts[this.filter] || 0, 'match', 'matches')}, last changed first`; }
-    else if (name === 'recent' && this.data.recent) { html = recentMarkup(this.data.recent, base); said = `${count(this.data.recent.length, 'board')}, last changed first`; }
+    else if (name === 'opened' && this.data.opened) { html = openedMarkup(this.data.opened, base); said = `${count(this.data.opened.length, 'thing')} you opened, newest first`; }
+    else if (name === 'recent' && this.data.recent) { html = recentMarkup(this.data.recent, {...base, places:this.data.places}); said = `${count(this.data.recent.length, 'board')}, last changed first`; }
     else if (name === 'here' && this.data.here) { html = hereMarkup(this.data.here, base); said = `${this.data.here.length} on this board, last changed first`; }
     else if (name === 'tree' && this.data.graph) { html = treeMarkup(this.data.graph, navigationRows(this.data.graph, this.expanded, this.boardId), {expanded:this.expanded, currentId:this.boardId, currentParent:this.path?.at(-2) ?? null}); said = `${count(this.data.graph.boards.size, 'board')}, by name`; }
     if (html !== null) this.draw(list, html);
@@ -315,7 +324,7 @@ export class ProjectNavigator {
     });
     this.views.addEventListener('click', event => {
       const {navView, navFilter} = event.target.closest('button')?.dataset || {};
-      if (navView) { this.view = navView; this.failure = null; this.render({top:true}); void this.fill(); }
+      if (navView) this.show(navView);
       if (navFilter) { this.filter = navFilter; this.shown = SHOW; void this.search(); }
     });
     this.content.addEventListener('click', event => {
@@ -323,7 +332,8 @@ export class ProjectNavigator {
       if (event.target.closest('.navigator-when')) { event.target.closest('.navigator-row').querySelector('.navigator-go').click(); return; }
       const t = event.target.closest('[data-nav-board],[data-nav-row],[data-nav-expand]'); if (!t) return;
       const d = t.dataset, toggle = (set, id) => { set.has(id) ? set.delete(id) : set.add(id); this.render(); };
-      if (t.tagName === 'A') { if (!d.navBoard || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); void this.follow(t).catch(error => { this.status.textContent = error.message; }); }
+      if (t.tagName === 'A') { if (!d.navBoard && t.hash && !this.dockedNow()) this.hide({restoreFocus:false}); if (!d.navBoard || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); void this.follow(t).catch(error => { this.status.textContent = error.message; }); }
+      else if (d.navOpened !== undefined) { this.show('opened'); this.query.focus({preventScroll:true}); }
       else if (d.navOpen) { toggle(this.openRuns, d.navOpen); if (this.openRuns.has(d.navOpen)) this.showRun(d.navOpen); }
       else if (d.navUnfold) { const next = t.previousElementSibling; toggle(this.unfolded, d.navUnfold); if (!t.isConnected && document.activeElement === document.body) (next?.isConnected ? next.nextElementSibling : this.content).querySelector?.('[data-nav-row]')?.focus({preventScroll:true}); }
       else if (d.navExpand) toggle(this.expanded, d.navExpand);
@@ -363,12 +373,17 @@ export class ProjectNavigator {
     const box = this.content.getBoundingClientRect(), below = run.getBoundingClientRect().bottom + 8 - box.bottom, above = row.getBoundingClientRect().top - box.top - 32;
     if (below > 0 && above > 0) this.content.scrollTop += Math.min(below, above);
   }
+  async back() {
+    if (!this.data.places || this.loading?.recent) await this.fill();
+    if (this.isOpen && this.view === 'recent' && !this.query.value.trim()) this.lists.recent.querySelector('[data-nav-place]')?.click();
+  }
   bindKeys() {
     this.query.addEventListener('keydown', event => {
       if (event.key === 'ArrowDown') { const first = this.rows()[0]; if (first) { event.preventDefault(); first.focus(); } }
       else if (event.key === 'Enter' && !event.isComposing) {
         event.preventDefault(); const query = this.query.value.trim(), first = () => this.lists.find.querySelector('a[data-nav-row]')?.click();
-        if (!query) return;
+        // With nothing typed, Enter is the board you were on before this one.
+        if (!query) { if (this.view === 'recent') void this.back(); return; }
         if (this.results?.query === query && !this.searchTimer) first(); else this.search().then(() => { if (this.isOpen && this.results?.query === query) first(); });
       }
     });

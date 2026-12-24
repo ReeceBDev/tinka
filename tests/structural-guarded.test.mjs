@@ -45,15 +45,24 @@ test('canonical lifecycle shared across boards and new topology invalidate the s
  await applyOperation(config,{type:'createBoard',itemId:'one',id:'child',title:'Child'});
  await assert.rejects(applyOperation(config,topology),conflict);
 });
-test('new attachment, endpoint target edits and group/container changes are dependency conflicts',async t=>{
+test('a new arrow or a moved arrow target lets a plain edit through; removal, re-pointing and group changes still conflict',async t=>{
  const {config,first,second}=await fixture(t);
  const request=await guard(config,{type:'updatePlacement',boardId:'a',placementId:first,patch:{x:20}});
  await applyOperation(config,{type:'createDecoration',boardId:'a',decoration:{id:'arrow',type:'line',x:0,y:0,width:100,height:100,color:'#000000',text:'',from:{placementId:first,side:'right'},to:{placementId:second,side:'left'}}});
- await assert.rejects(applyOperation(config,request),conflict);
+ const removal=await guard(config,{type:'remove',boardId:'a',placementIds:[first]},'removal');
+ const repoint=await guard(config,{type:'updateDecoration',boardId:'a',decorationId:'arrow',patch:{to:{x:9,y:9}}},'repoint');
+ await applyOperation(config,request);
+ const beside=await getBoardSnapshot(config,'a');
+ assert.equal(beside.placements.find(p=>p.id===first).x,20);
+ assert.deepEqual(beside.decorations.find(d=>d.id==='arrow').from.placementId,first);
  const arrow=await guard(config,{type:'updateDecoration',boardId:'a',decorationId:'arrow',patch:{text:'label'}},'arrow');
  await applyOperation(config,{type:'updatePlacement',boardId:'a',placementId:second,patch:{y:10}});
- await assert.rejects(applyOperation(config,arrow),conflict);
- const beforeGroup=await guard(config,request.operation,'group');
+ await applyOperation(config,arrow);
+ assert.equal((await getBoardSnapshot(config,'a')).decorations.find(d=>d.id==='arrow').text,'label');
+ // Taking the card away, or pointing the arrow elsewhere, still needs all of it unchanged.
+ await assert.rejects(applyOperation(config,removal),conflict);
+ await assert.rejects(applyOperation(config,repoint),conflict);
+ const beforeGroup=await guard(config,{...request.operation,patch:{x:30}},'group');
  await applyOperation(config,{type:'groupOccurrences',boardId:'a',placementIds:[first,second]});
  await assert.rejects(applyOperation(config,beforeGroup),conflict);
 });
@@ -106,14 +115,16 @@ test('modern snapshot markers are required, legacy revision shape remains strict
  const unsupported={type:'guarded',operationId:'unsupported',operation:{type:'deleteItem',itemIds:['one']},baseline:request.baseline};
  await assert.rejects(applyOperation(config,unsupported),error=>error.code==='GUARDED_BASELINE_INVALID');
 });
-test('containers and whole-decoration batches compare full dependent structure',async t=>{
+test('a neighbour in the container lets a child edit through; container rewrites and whole-decoration batches compare everything',async t=>{
  const {config}=await fixture(t);
  await applyOperation(config,{type:'createDecoration',boardId:'a',decoration:rectangle('left')});
  await applyOperation(config,{type:'createDecoration',boardId:'a',decoration:rectangle('right',250)});
  await applyOperation(config,{type:'createDecoration',boardId:'a',decoration:{id:'container',type:'region',x:10,y:200,width:144,height:64,color:'#ffffff',text:'',container:{layout:'horizontal',children:['left','right']}}});
  const request=await guard(config,{type:'updateDecoration',boardId:'a',decorationId:'left',patch:{width:130}},'container-child');
+ const relayout=await guard(config,{type:'updateDecoration',boardId:'a',decorationId:'container',patch:{container:{layout:'vertical',children:['left','right']}}},'relayout');
  await applyOperation(config,{type:'updateDecoration',boardId:'a',decorationId:'right',patch:{width:150}});
- await assert.rejects(applyOperation(config,request),conflict);
+ await applyOperation(config,request);
+ await assert.rejects(applyOperation(config,relayout),conflict);
  const snapshot=await getBoardSnapshot(config,'a'),batch=await guard(config,{type:'updateBoard',boardId:'a',patch:{decorations:snapshot.decorations.map(d=>({...d,color:'#eeeeee'}))}},'batch');
  await applyOperation(config,{type:'createDecoration',boardId:'a',decoration:rectangle('new',600)});
  await assert.rejects(applyOperation(config,batch),conflict);

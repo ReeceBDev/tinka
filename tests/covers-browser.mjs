@@ -49,9 +49,7 @@ try{
  await ok.waitForFunction(()=>document.querySelectorAll('.workspace-cover-tile iframe[data-cover-ready]').length>=2,null,{timeout:15000});
  assert.equal(await ok.locator('.workspace-cover-tile iframe[data-cover-ready][data-cover-pending]').count(),0);
  await ok.screenshot({path:path.join(evidence,'covers-ready.png')});
- // Collage text stays clear of the "+N more" chip.
- const chip=await sprawl.evaluate(card=>{const count=card.querySelector('.workspace-cover-count').getBoundingClientRect();return [...card.querySelectorAll('.workspace-cover-fallback strong')].filter(el=>getComputedStyle(el.closest('.workspace-cover-fallback')).visibility==='visible').map(el=>{const r=el.getBoundingClientRect();return r.right>count.left&&r.left<count.right&&r.bottom>count.top&&r.top<count.bottom;});});
- assert.ok(chip.every(overlap=>!overlap),'Cell text never runs under the count chip');
+ assert.equal(await sprawl.locator('.workspace-cover-count').isVisible(),false,'Home says how much is on a board nowhere');
  // 2. Blocked: every cover frame request fails as a client block would. No blank cells.
  for(const theme of ['dark','light']){
   const context=await browser.newContext({viewport:{width:1440,height:900},colorScheme:theme});

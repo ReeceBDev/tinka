@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {main} from '../cli.mjs';
+import {savedOperation} from './tile-test-helpers.mjs';
 
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE?pathToFileURL(process.env.PLAYWRIGHT_MODULE).href:'playwright');
 const fixture=await mkdtemp(path.join(tmpdir(),'tinka-option-drag-'));
@@ -26,7 +27,7 @@ try {
       body:JSON.stringify({type,...data,operationId:crypto.randomUUID()})});
     const body=await r.json();assert.equal(r.status,200,JSON.stringify(body));return body.result;
   };
-  await op('updateWorkspace',{patch:{resourceRoots:{assets:{path:'../assets'}}}});
+  await main(['workspace','op','--config',config,'--json',JSON.stringify({type:'updateWorkspace',patch:{resourceRoots:{assets:{path:'../assets'}}}})]);
   const {boardId}=await op('createBoard',{title:'Reading studies'});
   const {itemId,placementIds:[id]}=await op('createItem',{boardId,item:{title:'Quiet reading',content:{kind:'html',resource:{rootId:'assets',path:'reader.html'}}},
     placement:{x:100,y:130,width:288,height:210,z:4,presentation:{mode:'panel',viewport:{width:320,height:240}}}});
@@ -39,7 +40,7 @@ try {
   const page=await browser.newPage({viewport:{width:1440,height:960},reducedMotion:'reduce'});
   const pageErrors=[],writes=[];
   page.on('pageerror',error=>pageErrors.push(error.message));
-  page.on('request',r=>{if(r.method()==='POST'&&r.url()===base+'/api/operations')writes.push(r.postDataJSON());});
+  page.on('request',r=>{if(r.method()==='POST'&&r.url()===base+'/api/operations')writes.push(savedOperation(r));});
   await page.goto(`${base}/boards/${boardId}/`);
   const card=placement=>page.locator(`.workspace-card[data-placement="${placement}"]`);
   const block=deco=>page.locator(`#world [data-decoration="${deco}"]`);
@@ -58,7 +59,7 @@ try {
     await page.mouse.move(start.x+dx,start.y+dy,{steps:5});
   };
   const action=async(type,run)=>{
-    const pending=page.waitForResponse(r=>r.url()===base+'/api/operations'&&r.request().postDataJSON()?.type===type);
+    const pending=page.waitForResponse(r=>r.url()===base+'/api/operations'&&savedOperation(r.request())?.type===type);
     await run();const response=await pending, body=await response.json();
     assert.equal(response.status(),200,JSON.stringify(body));assert.ok(body.history);return body;
   };
@@ -97,7 +98,8 @@ try {
   assert.deepEqual(placed.placements.find(p=>p.id===id),original.placements[0]);
   assert.deepEqual({x:ref.x,y:ref.y,presentation:ref.presentation},{x:100+copyOp.dx,y:130+copyOp.dy,presentation:original.placements[0].presentation});
   const caption=placed.decorations.find(d=>d.id===newCaption),link=placed.decorations.find(d=>d.id===newLink);
-  assert.deepEqual(caption,{...original.decorations[0],id:newCaption,x:420+copyOp.dx,y:145+copyOp.dy});
+  assert.deepEqual(caption,{...original.decorations[0],id:newCaption,x:420+copyOp.dx,y:145+copyOp.dy,z:caption.z});
+  assert.ok(caption.z>original.decorations[0].z,'a copy lands on top');
   assert.equal(link.from.placementId,newPlacement);assert.equal(link.to.decorationId,newCaption);
 
   await action('restoreMovement',()=>page.keyboard.press(`${key}+z`));

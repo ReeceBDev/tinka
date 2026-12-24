@@ -1,7 +1,6 @@
 /* Home reuses its board cards and the board's Arrange menu. Geometry is optional;
    Grid stays the normal responsive shelf and never rewrites saved positions. */
-.home-canvas-controls{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
-.home-canvas-viewport.is-canvas{overflow:auto;max-height:calc(100vh - 240px);min-height:360px;padding:24px 6px 6px;margin-top:-18px;overscroll-behavior:contain} /* headroom for the first row's dates */
+.home-canvas-viewport.is-canvas{overflow:auto;max-height:calc(100vh - 240px);min-height:360px;padding:14px;margin:-14px -14px 0;overscroll-behavior:contain} /* headroom for the selection circles */
 .home-canvas-viewport.is-canvas #board-grid{display:block;position:relative;min-height:360px;isolation:isolate}
 .home-canvas-viewport.is-canvas .board-card{margin:0;touch-action:none}
 .home-canvas-viewport.is-canvas .board-card .board-link{height:100%}

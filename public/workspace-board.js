@@ -13,7 +13,7 @@ import {boardSurfaces,surfacePoints} from './board-paint.js';
 import {Whiteboard,decorationMarkup,decorationUnchanged,lineBox} from "./whiteboard.js";
 import {placeWhiteboardPopover} from "./whiteboard-popover.js";
 import {decorationBounds,defaultArrowBend,resolveLine} from "./whiteboard-geometry.js";
-import {containerDropAt,containerDropLabel,containerDropUnchanged,containerMemberFor,containerPlacementIds,expandContainerSelection} from "./containers.js";
+import {containerDropAt,containerDropLabel,containerDropUnchanged,containerMemberFor,containerPlacementIds,expandContainerSelection,travellingWith} from "./containers.js";
 import {completeGroups,containedOccurrences,includeGroupMembers,sameGroups,selectedGroups} from "./canvas-groups.js";
 import {FeedbackController} from "./feedback.js";
 import {newestBoardsFirst} from "./board-order.js";
@@ -500,7 +500,7 @@ export class WorkspaceBoard {
     // Identity: the board's name, what it holds and its description, like a Tinka's.
     const identity = document.createElement("div"); identity.className = "inspector-title board-info-identity";
     const name = document.createElement("h2"); name.id = "board-info-heading";
-    const syncName = () => { name.textContent = $("board-title")?.textContent || "Board"; };
+    const syncName = () => { if (!$("board-title")?.querySelector("input")) name.textContent = $("board-title")?.textContent || "Board"; };
     syncName(); new MutationObserver(syncName).observe($("board-title"), { childList: true, characterData: true, subtree: true });
     const meta = panel.querySelector(".info-meta");
     identity.append(name, ...(meta ? [meta] : []));
@@ -929,6 +929,14 @@ export class WorkspaceBoard {
       }
     }
     if (positions.size) this.positionContainerCards(positions);
+  }
+  // What is dragged rides above everything else, with all that travels in it, and keeps its
+  // order there (--stack). Only on the screen; the pile itself is not touched.
+  lift(held) {
+    const {decorations,placements} = held ? travellingWith(this.snapshot,held) : {decorations:new Set(),placements:new Set()};
+    if (this.whiteboard) this.whiteboard.lifted = decorations;
+    for (const element of $("world").querySelectorAll("[data-decoration],.workspace-card[data-placement]"))
+      element.classList.toggle("is-lifted",element.dataset.decoration ? decorations.has(element.dataset.decoration) : placements.has(element.dataset.placement));
   }
   positionContainerCards(placements) {
     const world=$("world");
@@ -1604,8 +1612,7 @@ export class WorkspaceBoard {
       toast(`${direction === "undo" ? "Undid" : "Redid"} ${result.label.toLowerCase()}.`);
     } catch (error) {
       try { await this.refresh({saveReview:false}); } catch {}
-      toast(error.conflict ? `Movement history could not apply because the board changed. ${error.message}`
-        : `Could not confirm the history change. Check the latest board before trying again. ${error.message}`);
+      toast(error.notice || `Could not confirm the history change. Check the latest board before trying again. ${error.message}`);
     } finally {
       this.historyBusy = false;
       this.movePending = false;
@@ -1752,7 +1759,7 @@ export class WorkspaceBoard {
       const paper = paperVariables(p.presentation?.paper, theme => boardSurfaces(this.snapshot, theme, surfacePoints(p))[0]);
       const pos = this.mode === "canvas" ? (this.whiteboard?.renderedPlacement(p) || p) : p;
       const dimensions = this.mode === "canvas"
-        ? `left:${pos.x + this.origin.x}px;top:${pos.y + this.origin.y}px;width:${p.width}px;height:${p.height}px;z-index:${stackRank?.get(stackRef("placement", p.id)) || 1};`
+        ? `left:${pos.x + this.origin.x}px;top:${pos.y + this.origin.y}px;width:${p.width}px;height:${p.height}px;--stack:${stackRank?.get(stackRef("placement", p.id)) || 1};z-index:${stackRank?.get(stackRef("placement", p.id)) || 1};`
         : panel || icon ? `width:${p.width}px;height:${p.height}px;` : "";
       return `<article tabindex="-1" class="workspace-card ${panel ? "workspace-panel" : icon ? "workspace-icon" : "workspace-compact"} ${selected ? "selected" : ""} ${selected && this.selection.size === 1 ? "solo" : ""} ${boardTile ? "workspace-board-tile" : ""} ${placeOnly ? "workspace-place-only" : ""} ${this.revealFlash?.has(p.id) ? "navigator-revealed" : ""} ${this.isMatch(item.id) ? "is-match" : ""} ${this.pulsePlacement === p.id ? "return-pulse" : ""}" data-key="${esc(c.key)}" data-placement="${esc(p.id)}" data-build-state="${esc(item.build?.state || "ready")}"${paper ? " data-custom-paper" : ""} style="${dimensions}${paper}--panel-viewport-width:${viewport.width}px;--panel-viewport-height:${viewport.height}px;">${select}${more}<div class="workspace-card-body">${icon ? `<button type="button" class="workspace-icon-entry" ${unavailable ? "disabled" : ""} data-open="${esc(c.key)}" ${named("Open " + item.title)}><span aria-hidden="true">${item.childBoardId ? "▱" : item.content?.kind === "image" ? "▧" : item.content?.kind === "html" ? "▤" : "◇"}</span><strong>${esc(item.title)}</strong></button>` : `<div class="workspace-card-preview ${panel ? "workspace-panel-preview" : ""} ${live ? "workspace-live-preview" : ""} ${excerpt ? "workspace-document-excerpt-preview" : ""}" ${live && !documentContent || panel ? `data-preview-width="${viewport.width}" data-preview-height="${viewport.height}"` : ""}>${visual}<button type="button" class="workspace-preview-launch" ${unavailable ? "disabled" : ""} data-open="${esc(c.key)}" ${named((placeOnly ? "Open board " : "Open ") + item.title)}><span>${placeOnly ? 'Open board <kbd aria-hidden="true">↵</kbd>' : `Open ${esc(item.title)} ↗`}</span></button></div>${!panel ? `<div class="workspace-card-copy"><div class="workspace-compact-meta">${tileNumber ? `<span class="workspace-concept-number">${esc(tileNumber)}</span>` : ""}${unavailable ? `<span class="workspace-build-label">${item.build.state === "building" ? "In progress" : "Reserved"}</span>` : ""}</div><h3 aria-label="${esc(item.title)}"><button type="button" ${unavailable ? "disabled" : ""} data-open="${esc(c.key)}" ${named(item.title)}>${esc(item.title)}</button></h3>${item.description ? `<p>${esc(item.description)}</p>` : ""}${item.question ? `<p class="workspace-question">${esc(item.question)}</p>` : ""}${item.childBoardId && item.content ? `<button type="button" class="workspace-child" data-child-board="${esc(item.childBoardId)}">Open board ↗</button>` : ""}</div>` : ""}`}</div>${footer}${toolbar}${this.mode === "canvas" && !this.hooks.viewOnly ? tileResizeEdges : ""}${this.hooks.viewOnly ? "" : ageTagHTML}</article>`;
     };
@@ -2584,6 +2591,7 @@ export class WorkspaceBoard {
       gesture.copyLayer?.remove();
       if (gesture.copy) viewport.classList.remove("workspace-copy-drag");
       gesture.entries.forEach(entry => entry.element.classList.remove("workspace-dragging"));
+      this.lift(null);
       stopHold(gesture);
       gesture.lifted?.tile.classList.remove("workspace-cover-lifted");
       gesture.lifted?.proxy.remove();
@@ -2976,7 +2984,10 @@ export class WorkspaceBoard {
           clearTarget();
           activate(drag);
           if (drag.copy) beginCopyPreview(drag);
-          else drag.entries.forEach(entry => entry.element.classList.add("workspace-dragging"));
+          else {
+            drag.entries.forEach(entry => entry.element.classList.add("workspace-dragging"));
+            this.lift({placementIds:drag.entries.map(entry => entry.p.id),decorationIds:(drag.decorations || []).map(d => d.id)});
+          }
         }
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -3882,10 +3893,16 @@ export class WorkspaceBoard {
     const object = {left:start.x,top:start.y,right:end.x,bottom:end.y};
     const toolbar = anchor.closest("[role=toolbar]")?.getBoundingClientRect() || anchor.getBoundingClientRect();
     const viewport = $("viewport").getBoundingClientRect();
-    const side = toolbar.top+toolbar.bottom < object.top+object.bottom ? "top" : "bottom";
+    // The bar for several cards stands at the lower edge: its menu opens right above it.
+    const lowerBar = !!anchor.closest("#workspace-selection");
+    const side = lowerBar || toolbar.top+toolbar.bottom < object.top+object.bottom ? "top" : "bottom";
     const scrollTop = menu.scrollTop;
     menu.style.maxHeight = "";
-    const position = placeWhiteboardPopover(viewport,object,toolbar,side,menu.offsetWidth,Math.max(menu.offsetHeight,menu.scrollHeight));
+    const width = menu.offsetWidth, height = Math.max(menu.offsetHeight,menu.scrollHeight);
+    const beside = outside => placeWhiteboardPopover(viewport,outside,toolbar,side,width,height);
+    let position = beside(lowerBar ? toolbar : object);
+    // A selection that fills the window leaves no room outside it: whole, over the selection, is better than cut.
+    if (position.maxHeight < height) position = beside(toolbar);
     Object.assign(menu.style,{left:`${position.left}px`,top:`${position.top}px`,maxHeight:`${position.maxHeight}px`});
     menu.scrollTop = scrollTop;
     menu.dataset.popupSide = position.side;

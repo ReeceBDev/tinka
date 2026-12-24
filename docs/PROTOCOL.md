@@ -46,6 +46,8 @@ An HTML item references its canonical entry point; ordinary relative assets reso
 
 Other local kinds are `image`, `video`, `audio`, `pdf`, `markdown` and `file`. Inline notes use `{"kind":"note","text":"The thought to retain."}` or `text`. A title-only idea needs no image or content. File payloads never go into board JSON. Named-root serving rejects dotfiles, unsafe paths and symlink escapes and supports byte ranges for media. Declare only the project folders intended for this workspace.
 
+Folders are registered with the Tinka command (`workspace op`, or `tools call workspace.update`). A web request that adds, changes or replaces one, through `/api/operations` or `/api/tools/call`, gets 403 with the command to use; `homeBoardIds` and `homeLayout` save over the web as before. An import still adds the project's own `imports` folder, and a migration its `legacy` boards folder.
+
 An external document can open separately:
 
 ```json
@@ -238,7 +240,7 @@ File digests, names, geometry and target are part of retry identity; byte buffer
 are never stored in metadata or history. `importFiles` is internal to this route
 and cannot be submitted through the ordinary operation endpoint or CLI.
 
-POST `/api/documents` takes the same JSON fields as import metadata without `placements`, plus optional `title`, `text` (Markdown, at most 900,000 bytes), `width` and `height`, and creates one Markdown document item in the same transaction and receipt. PUT `/api/documents/ITEM_ID` with `{"text":"…","baseRevision":"sha256:…"}` replaces the bytes of that item's local Markdown resource file. `baseRevision` is optional: `sha256:` plus the lowercase hex SHA-256 of the exact file bytes the editor loaded (the same form as an anchor's `sourceRevision`); if it differs from the current file the response is 409 `{error,currentRevision}` and nothing is written. Success returns `{itemId,resource,bytes,revision,reanchored}` with the new file hash, after re-anchoring that item's highlights and text-anchored threads (rule below) in one metadata transaction that is skipped when nothing moves. Both use the ordinary write guards and `x-tinka-workspace` header.
+POST `/api/documents` takes the same JSON fields as import metadata without `placements`, plus optional `title`, `text` (Markdown, at most 900,000 bytes), `width` and `height`, and creates one Markdown document item in the same transaction and receipt. PUT `/api/documents/ITEM_ID` with `{"text":"…","baseRevision":"sha256:…"}` replaces the bytes of that item's local Markdown resource file. The file, after links are resolved, must end in `.md` or `.markdown`; any other gets 403 and stays as it is, though it can still be shown. `baseRevision` is optional: `sha256:` plus the lowercase hex SHA-256 of the exact file bytes the editor loaded (the same form as an anchor's `sourceRevision`); if it differs from the current file the response is 409 `{error,currentRevision}` and nothing is written. Success returns `{itemId,resource,bytes,revision,reanchored}` with the new file hash, after re-anchoring that item's highlights and text-anchored threads (rule below) in one metadata transaction that is skipped when nothing moves. Both use the ordinary write guards and `x-tinka-workspace` header.
 
 Imports accept 1–20 nonempty files, at most **20 MiB per file** and **50 MiB total**.
 The multipart request allows 128 KiB additional envelope overhead and metadata
@@ -332,15 +334,24 @@ from source placements into an existing board also return an opaque, signed
 top-level `history` receipt beside `revision` and `result`. A geometry patch can
 include presentation changes; presentation-only patches and unchanged arrangements
 do not return receipts. A decoration receipt restores the moved decoration and any arrow
-whose fallback point the move froze, and rejects with 409 if any of them changed since; its
-board's placements are not compared. New-board creation, home-only moves, references, canonical
+whose fallback point the move froze; its board's placements are not recorded. New-board creation, home-only moves, references, canonical
 deletion and canonical item edits are outside movement history. A decoration receipt holds only the drawn elements that changed (a created one is absent before, a removed one absent after), so restoring it re-adds, removes or reverts exactly those.
 
 Submit `{"type":"restoreMovement","history":RECEIPT}` to undo that movement.
-The operation accepts the usual `expectedRevision` and `operationId`, restores
-the original placement IDs, complete geometry, presentation, placement-array and
-review order in one transaction, and returns a reciprocal `history` receipt for
-redo. Existing-board moves also restore any home membership/order they changed.
+The operation accepts the usual `expectedRevision` and `operationId`, puts back
+what that step changed in one transaction, and returns a reciprocal `history` receipt
+for redo, which records what this undo really changed. When nobody else wrote in
+between, IDs, geometry, presentation and review order are exactly as before the step,
+and so is the array order, except after a whole-list save that reordered the list; "Undo beside other people's work" below says what happens otherwise.
+A step that can't be applied, now or later, is refused with `code:"UNDO_REFUSED"`: the
+page drops it from its list, says which step and why (“Move item” was not undone,
+because it has been changed again since), and the next Undo takes the one before it.
+`WORKSPACE_REVISION_CHANGED` only means somebody saved in between: the page sends the
+same request again, with the same `operationId`, for about a second. A request without an
+answer keeps its `operationId` too, also over a reload, so the next Undo learns from the
+server's replay that it was saved, and Redo keeps its receipt. Once the server has
+forgotten that request (it remembers 64), the page says that it is not certain.
+Existing-board moves also restore any home membership/order they changed.
 Removing selected placements is one atomic history step; undo restores their exact
 IDs, geometry, presentation and review order, while other references, current
 canonical notes/stars, children and resources remain intact. Delete or Backspace
@@ -351,9 +362,12 @@ successful removal cancels only the pending cut intent captured before its reque
 so the next Cmd/Ctrl-Z can restore the removed placements. A rejected removal
 retains that cut intent.
 Undoing a paste detaches its new placements; redo restores those exact IDs and
-arrangement. Copied canonical data and child boards remain available privately,
-later review edits survive, and undone child boards do not appear on Home.
-Receipts contain only affected placement states and arrangement preconditions;
+arrangement. Copied canonical data and child boards remain available privately, a later
+star survives, and undone child boards do not appear on Home. Until 1.25 a later note or
+comment went out of sight with the card; since 1.26 it refuses the undo, with "Somebody
+has written a note on it since." or the same for a comment, unless the item is in sight
+elsewhere. Deleting the card itself still works.
+Receipts contain only the affected things as they were and as the step left them;
 they do not restore canonical items, notes, stars, content or resource files.
 Normal geometry and containment-cycle validation still applies.
 
@@ -419,13 +433,44 @@ menu (when it has one) run it on the current selection.
 
 Receipts are bound to their durable workspace and authenticated using a private
 key stored lazily in workspace metadata. Public workspace/board responses and
-CLI workspace views omit this key. A changed arrangement on either affected board
-(or changed home order when the movement changed it) rejects restoration with 409
-before any commit. Unrelated note, star, item title and board title edits remain
-valid. Receipts remain usable after the 64-operation idempotence window expires;
+CLI workspace views omit this key. Receipts remain usable after the 64-operation idempotence window expires;
 they are not a general workspace rollback API. Clients retain a bounded movement
 history for the current tab session, including navigation between boards, clear
 redo after a new movement, and consume reciprocal receipts only after success.
+
+**Undo beside other people's work** (`lib/undo-step.mjs`). Only the fields that differ
+between a receipt's `before` and `after` belong to the step. They are compared with the
+board as it is now and put back; every other field, thing and list entry stays.
+
+- A field somebody changed again (the same words, the same place of the same card)
+  rejects the whole step with 409, and nothing is saved. So does an undo
+  or redo that would take a thing off the board once anyone wrote in it, moved it,
+  grouped it or put it in a container, or a group that a newer Tinka gave a name.
+- For a card, "wrote in it" means its item: title, description, content, note and comments,
+  and all of that on its own board. A star, a comment's status and a deleted comment do not
+  count. Words written in the file of a document do not either: they stay in the file. The card may still go while the same item stands
+  somewhere else that can be reached from Home (not archived, not on a deleted board).
+- Review order, container children, group members and Home order are merged: entries the
+  step added are taken out, entries it removed return behind their earlier neighbour, and
+  its own reordering is reversed among the entries that are left.
+- Things somebody deleted meanwhile stay deleted and the rest of the step still comes
+  back. If nothing is left the answer is 409. A card moved between two boards must still be
+  there at both ends.
+- A container's size and its children's positions are worked out again, not compared. A
+  thing that entered a container gets its old place back, unless somebody has since given
+  it another place. A container that comes back takes its children in again, unless one
+  of them was moved meanwhile.
+- `z` and an attached arrow end's `fallback` return exactly when untouched and otherwise
+  stay; they reject only when the step was purely a restack. An arrow that others attached
+  to a thing the undo takes away gets a fallback at the point where it was. An arrow end
+  that comes back to a thing that is gone by now gets one where it was before the step.
+
+Receipts carry two optional fields for this: `before.ends` (where the attached ends of the
+step's arrows were) and `after.written` with `after.at` (fingerprints of the words and notes
+of the cards it brought in, and when that was). Without
+them, in a receipt from an older app, such an arrow refuses and cards are not compared.
+`hash` still covers all placements and the review order for older apps; this version no
+longer compares it.
 
 Dragging a selected Canvas card carries the valid selected placements currently
 shown on that board. Each card keeps its offset; ordinary canvas drops submit one
@@ -1349,8 +1394,46 @@ keyboard nudges, tile edge and keyboard resizing, and movement
 undo/redo) resubmit the same operation and operationId once, only if every target
 still has the exact state the action started from: re-read placement geometry,
 complete decorations or attached endpoint geometry, or, for undo/redo, the
-receipt's arrangement hashes that the server verifies. Any real change is still
+receipt's own fields that the server verifies. Any real change is still
 rejected and reported, with a visible rollback where the action had moved anything.
+
+## Where you were
+
+Each board has one note in this browser, `localStorage` `tinka/WORKSPACE/BOARD/place`, and
+the same in `sessionStorage` for this tab's reload and Back (`public/kept-place.js`,
+`board-place.js`). It is never sent to the server, and no board, item or thread file says
+who read what.
+
+- **The note.** `{at, read?, zoom, x, y, w, h, rest?, near:{id,dx,dy}, grid:{id,dy,top},
+  open:{key,revision}}`: `at` last touched; `x, y` the middle of the window in board units;
+  `near` the nearest thing and the distance to it; `rest` when the view was the board's own
+  start; `read` once the board was really read (ten seconds of moving about, or something
+  opened or written). Home and the panel list only boards with `read`.
+- **Coming back.** The middle follows `near`; without it the same spot, if something is
+  there; else the board's start. An address that names a Tinka, comment or placement wins,
+  and does not replace the note until you move.
+- **New since** counts Tinkas and boards on this board with `createdAt` after
+  `read` (`at` where nobody has read yet), once each: not changed ones, nor texts, notes and
+  arrows, which carry no date, so nothing ever says that nothing is new. The time shown is
+  the same `read`: a glance makes nothing old. What you add yourself counts as reading.
+- **Limits.** A note that cannot be read, or whose board is gone, is passed over without a
+  word and never keeps a board from opening; the notes of the last 200 boards are kept.
+- **Home.** "Where you were" shows up to three boards (`home-places.js`), drawn at the kept
+  place by `place-cover.js` from the board's own record and the stored pictures (see "Large
+  boards"); nothing runs in them. Questions are open threads with status `question`
+  that you have not replied to since it was asked.
+- **Reopening** what was open when you left does not count as opening it: its time in the
+  list of opened things stays as it was.
+- **Rename and archive on Home.** Archiving, restoring and their Undo look at these boards alone:
+  after other work was saved they read again and retry, and the Undo button stays until it has
+  worked. A board
+  that also lies as a card in a container gets no Undo, because archiving closes the gap there
+  for good; the notice names *Archived boards* instead. A rename saves the board's title and
+  its card's, each guarded by the name on screen; a press on a link waits for the save, and
+  stays when the name is refused; a page that closes during a save hands both to the
+  browser (`keepalive`, same operation IDs). Only Enter or a press elsewhere in Tinka saves: a
+  name half typed when the page closes is kept as typed words (scope `names`) and stands in the
+  field the next time.
 
 ## Project Navigator
 
@@ -1373,7 +1456,10 @@ view and writes no metadata.
   closes and returns focus. ArrowDown/ArrowUp move between rows.
 - **Docking.** The pin docks it at 400 px (windows 720 px and wider), browser-local per
   workspace. Its view and search survive a reload in that tab.
-- **Views.** *Recent*: `group=board` entries, about 14 open, older ones folded to one
+- **Views.** *Recent* starts with up to three boards read last in this browser, without the
+  current one (`public/read-places.js`), then *Everything you opened* (a view of its own,
+  by day; Home opens it with `tinka:navigator-open` and `{view:'opened'}`). Enter in the
+  empty search field opens the first of those rows. Then: `group=board` entries, about 14 open, older ones folded to one
   line per month; a run lists up to eight Tinkas and says how many more. *This board*:
   `kind=here`, newest first (not on Home). *All boards*: the graph tree by name, open to
   the current board, with finite traversal even for manually malformed cycles. The list
@@ -1399,8 +1485,8 @@ unavailability without substituting another item.
 ### Dates on cards and sorting
 
 `public/age-tags.js` owns the wording, the newest group and the layout for boards
-(Canvas and Grid) and Home. Dates come only from `changes` (boards) and
-`boards[].changed` (Home); without them a card shows no date.
+(Canvas and Grid). Dates come only from `changes` (boards) and `boards[].changed`
+(Home, under each board's name); without them a card shows no date.
 
 - Wording follows `relative-dates.js`. Two cards that would read the same day also get
   the time. Short of room the time goes, then the date; a date other than today or
@@ -1559,7 +1645,15 @@ Facts have exactly these forms:
   clipboard's content/review; they do not replace the current originals.
 
 Missing, added or changed dependency facts reject the whole operation with the
-same `GUARDED_PRECONDITION_CHANGED` conflict code. Missing required board facts,
+same `GUARDED_PRECONDITION_CHANGED` conflict code, with one exception. A plain edit or
+move (`updateDecoration` without `type`, `from`, `to` or `container` in its patch,
+`updatePlacement`, `translatePlacements`, `arrangePlacements`) needs only its own targets:
+each still exists with the same type, item, lifecycle and archived state, and every field
+the operation writes equals the baseline (for a translation its place and arrow ends, for
+an arrangement also its size). A move also needs the same container and group. Inside a
+container `x` and `y`, and on an arrow end `fallback`, are derived and not compared. So
+text saves while others recolor it or add a line beside it, and a drag saves while other
+cards change. Callers still send the full baseline. Missing required board facts,
 unknown kinds, duplicate facts, unknown operations and malformed envelopes fail
 closed with `GUARDED_BASELINE_INVALID`. Facts are capped at 20,000 and the store
 limits a guarded envelope to 4 MB; ordinary HTTP still has its 1 MB JSON limit.
@@ -1588,9 +1682,35 @@ client's transport budget. Choose that strict revision path before dispatch,
 never after a rejected guarded request. Browser clients reserve 900,000 UTF-8
 bytes for operation JSON and 16 KiB for import metadata. A stale strict revision
 requires reconciliation, not a retry with a newer workspace watermark.
-`restoreMovement` continues to rely on its existing server-signed arrangement
-receipt. Canonical destructive operations remain outside movement Undo/Redo.
+`restoreMovement` continues to rely on its server-signed receipt. Canonical destructive operations remain outside movement Undo/Redo.
 The original raw operation shapes and their omission behavior remain compatible.
+
+### Things a newer Tinka saved
+
+A workspace can hold what this version does not know: another kind of drawn thing, shape,
+arrow attachment, container layout or field, group field, card presentation, board
+background or item content (`lib/leave-alone.mjs`). "Not known" is whatever the ordinary
+checks refuse in the state as it was before the write.
+
+- A write that does not touch such a thing goes through, and the thing is saved again
+  byte for byte. Known things beside it can be edited, moved, grouped, deleted and undone.
+- A write that would change, convert or copy it is refused with 400, and nothing is saved.
+  For a container that includes adding or moving something in it (words in its children
+  can be edited; it is not laid out again).
+- What a person can see and choose, they can delete: `remove`, `removeDecoration` and
+  `deleteItem` of exactly that thing go through. Deleting a member of such a container or
+  group takes only that member out. `restoreMovement` puts back the saved bytes, or
+  refuses; it never puts back a part. Leaving a thing out of an `updateBoard` list is not
+  deleting it, and is refused.
+- What this version does not show is never deleted along with something else unnoticed.
+  Ungrouping a group with unknown fields (or deleting its members until one is left) and
+  `deleteItem` of a board that holds unknown things, itself or in a board on it, answer 409
+  with `code:"NEWER_THINGS_HIDDEN"` and say what would go. After the user agrees, send the
+  same request with `includeNewer:true`. `remove` of a board's card deletes nothing on
+  that board, so it does not ask.
+- New and changed things are checked in full as before. Migration and discovery, which have
+  no earlier state, check everything. Comment threads are not covered.
+- A card moved to another board gets a new placement and takes extra fields along.
 
 ### Home card arrangement
 

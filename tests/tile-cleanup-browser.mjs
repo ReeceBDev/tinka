@@ -5,6 +5,7 @@ import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
 import os from 'node:os';import path from 'node:path';import {pathToFileURL} from 'node:url';
 import {main} from '../cli.mjs';import {loadConfig} from '../lib/config.mjs';
 import {applyOperation,getBoardSnapshot} from '../lib/workspace.mjs';import {listen,closeAppServer} from '../server.mjs';
+import {savedOperation} from './tile-test-helpers.mjs';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE?pathToFileURL(process.env.PLAYWRIGHT_MODULE).href:'playwright');
 const root=await mkdtemp(path.join(os.tmpdir(),'tinka-tile-loop-')), evidence=process.env.TINKA_EVIDENCE_DIR||await mkdtemp(path.join(os.tmpdir(),'tinka-tile-evidence-'));await mkdir(evidence,{recursive:true});
 let browser,server;const errors=[];
@@ -23,7 +24,7 @@ try{
    await open();await field.fill('A draft to cancel');await popup.locator('[data-note-cancel]').click();await open();assert.equal(await field.inputValue(),'');
    await field.fill('Keep the free interval.');await field.press('ControlOrMeta+Enter');await popup.waitFor({state:'detached'});await open();assert.equal(await field.inputValue(),'Keep the free interval.');
    await field.fill('A draft to resume');await page.keyboard.press('Escape');await open();assert.equal(await field.inputValue(),'A draft to resume');await popup.locator('[data-note-cancel]').click();
-   await page.route('**/api/**',route=>{const r=route.request();if(r.method()==='PUT'||r.method()==='POST'&&r.postDataJSON()?.type==='review')return route.fulfill({status:503,contentType:'application/json',body:'{"error":"Fixture offline"}'});return route.continue();});
+   await page.route('**/api/**',route=>{const r=route.request();if(r.method()==='PUT'||r.method()==='POST'&&savedOperation(r)?.type==='review')return route.fulfill({status:503,contentType:'application/json',body:'{"error":"Fixture offline"}'});return route.continue();});
    await open();await field.fill('Recover the failed note');await popup.getByRole('button',{name:'Save note',exact:true}).click();await popup.locator('[role="alert"]').waitFor();assert.equal(await field.inputValue(),'Recover the failed note');await page.keyboard.press('Escape');await open();assert.equal(await field.inputValue(),'Recover the failed note');await page.unroute('**/api/**');await popup.getByRole('button',{name:'Save note',exact:true}).click();await popup.waitFor({state:'detached'});
  };
  await page.goto(base+'/boards/legacy/');await page.locator('.concept-card').waitFor();assert.equal(await page.locator('.concept-card textarea,.card-copy,.card-category').count(),0);

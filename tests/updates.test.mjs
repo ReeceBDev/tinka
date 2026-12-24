@@ -97,9 +97,9 @@ test('forced check and running refresh never install or suppress a later automat
 });
 
 test('the shipped compatibility file includes 1.11.0 in fromVersions for <= 1.11 bridge while 1.12+ checks schema and runtime without requiring fromVersions', () => {
-  assert.equal(shipped.version, '1.25.0');
+  assert.equal(shipped.version, '1.26.0');
   assert.equal(shipped.migration, 'none');
-  assert(shipped.fromVersions.includes('1.11.0'), '1.11.0 must remain in fromVersions so <= 1.11 updaters validate 1.25.0 cleanly');
+  assert(shipped.fromVersions.includes('1.11.0'), '1.11.0 must remain in fromVersions so <= 1.11 updaters validate 1.26.0 cleanly');
   const from = shipped.fromVersions.at(-1);
   assert.equal(compatibilityError(shipped, {fromVersion: from, toVersion: priorVersion, nodeVersion: '22.0.0', platform: 'linux', allowMajor: true}), null);
   const options = {fromVersion: priorVersion, toVersion: candidateVersion, nodeVersion: '22.0.0', platform: 'linux'};
@@ -168,7 +168,8 @@ test('already-running start checks offline once, returns verified existing URL a
   const cached = await json(f.context.statePath);
   assert.match(cached.checkError, /unavailable/); assert.equal((await json(f.context.statePath)).checkedAt, cached.checkedAt);
   await writeFile(`${f.config.configPath}.pid.json`, JSON.stringify({...before, token: '00000000-0000-0000-0000-000000000000'}));
-  await assert.rejects(exec(node, [cli, 'start', '--config', f.config.configPath]), /unverified/);
+  await assert.rejects(exec(node, [cli, 'start', '--config', f.config.configPath]), error => error.stderr.startsWith(`This project's Tinka answers on ${before.url}\nGive this address to the person.`) && error.stderr.trim().endsWith(`\nkill ${before.pid}`) && !error.stderr.includes(before.token));
+  process.kill(before.pid, 0);
   await writeFile(`${f.config.configPath}.pid.json`, JSON.stringify(before));
 });
 
@@ -352,6 +353,21 @@ test('dead .pid.json cleanup, foreground serve stop, SSE updating broadcast, and
   assert.equal(stopDead, 2147483647);
   assert.equal(await readRuntime(await loadConfig(f.config.configPath)), null);
 
+  // (a2) A record whose PID now belongs to another program: the update clears it by itself, before the installed
+  // app's own stop, which in older versions refuses. A live Tinka of this project is stopped as ever.
+  const program = spawn(node, ['-e', 'setInterval(()=>{},1000)'], {stdio: 'ignore'}); t.after(() => program.kill('SIGKILL'));
+  await new Promise(resolve => program.once('spawn', resolve));
+  const leftover = {pid: program.pid, token: '00000000-0000-0000-0000-000000000000', configPath: f.config.configPath, state: 'ready', mode: 'managed', port: f.config.port, url: `http://127.0.0.1:${f.config.port}/`};
+  await writeFile(pidFile, JSON.stringify(leftover));
+  const updated = await installArchive({...archive, installDir: f.app, configPath: f.config.configPath});
+  assert.match(updated.cleared, /^Tinka was not shut down properly last time\. That is cleared up now\.\nDetail: /);
+  assert.equal(updated.restarted, false); process.kill(program.pid, 0);
+  assert.deepEqual(await json(`${f.config.configPath}.old.pid.json`), leftover);
+  await exec(node, [cli, 'start', '--config', f.config.configPath]);
+  const running = await json(pidFile), over = await installArchive({...archive, installDir: f.app, configPath: f.config.configPath});
+  assert.equal(over.cleared, undefined); assert.equal(over.restarted, true); assert.throws(() => process.kill(running.pid, 0), {code: 'ESRCH'});
+  await exec(node, [cli, 'stop', '--config', f.config.configPath]);
+
   // (b) Foreground `cli.mjs serve` (even invoked with relative paths) records mode: 'foreground',
   // refuses foreign-checkout stopManaged, and stops cleanly via its own `cli.mjs stop` (or installArchive)!
   const fg = spawn(node, ['tinka/app/cli.mjs', 'serve', '--config', 'tinka/local/config.json'], {cwd: f.project, stdio: ['ignore', 'pipe', 'pipe']});
@@ -367,7 +383,7 @@ test('dead .pid.json cleanup, foreground serve stop, SSE updating broadcast, and
   });
   const fgRecord = await json(pidFile);
   assert.equal(fgRecord.mode, 'foreground');
-  await assert.rejects(stopManaged(await loadConfig(f.config.configPath)), /PID ownership could not be validated/);
+  await assert.rejects(stopManaged(await loadConfig(f.config.configPath)), /Tinka was not stopped: this project's Tinka runs on port .*\nkill \$\(lsof -nP -t -iTCP@127\.0\.0\.1:\d+ -sTCP:LISTEN\)$/s);
   const stoppedFg = await exec(node, [cli, 'stop', '--config', f.config.configPath]);
   assert.match(stoppedFg.stdout, new RegExp(`PID ${fgRecord.pid}`));
   assert.equal(await readRuntime(await loadConfig(f.config.configPath)), null);
@@ -453,7 +469,8 @@ test('every install and portable start keeps AGENTS.md and TINKA.md blocks curre
   await writeFile(agents, `# Rules\n\n${unmarked}\n`);
   const first = (await exec(node, [cli, 'start', '--config', configPath])).stdout;
   // The update's own restart did not use up the CLAUDE.md notice: this start is the first one anybody sees.
-  assert.match(first, /Updated the Tinka section in AGENTS\.md\.\nClaude Code can't see .*\nTinka \/ Fixture started/);
+  // A saved port that another program took meanwhile adds start's own line about the new one.
+  assert.match(first, /Updated the Tinka section in AGENTS\.md\.\nClaude Code can't see .*\n(?:Port \d+ was already in use\..*\n)?Tinka \/ Fixture started/);
   assert.equal(await readFile(agents, 'utf8'), `# Rules\n\n${block}\n`);
   const second = (await exec(node, [cli, 'start', '--config', configPath])).stdout;
   assert.doesNotMatch(second, /Tinka section|Warning|Claude Code/);
@@ -461,7 +478,7 @@ test('every install and portable start keeps AGENTS.md and TINKA.md blocks curre
   await exec(node, [cli, 'stop', '--config', configPath]);
   await rm(agents); await mkdir(agents);
   const warned = (await exec(node, [cli, 'start', '--config', configPath])).stdout;
-  assert.match(warned, /^Warning: Tinka could not refresh AGENTS\.md: .*\nTinka \/ Fixture started/m);
+  assert.match(warned, /^Warning: Tinka could not refresh AGENTS\.md: .*\n(?:Port \d+ was already in use\..*\n)?Tinka \/ Fixture started/m);
   await exec(node, [cli, 'stop', '--config', configPath]);
   const failedRefresh = await withAppLock(f.app, lockToken => checkForUpdates(f.config, {context: f.context, fetchLatest: async () => latest(), downloadRelease: source, explicit: true, lockToken}));
   assert.equal(failedRefresh.replaced, true);

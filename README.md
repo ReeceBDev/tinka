@@ -296,6 +296,9 @@ as the page itself; Tinka's own previews, curl and agents get the file's exact b
 Turn it off for a page with `<meta name="tinka-return" content="off">`, or for one
 visit with `?tinka=off`. Images, PDFs, video and Markdown open raw, without a mark.
 
+A live page runs with the same rights as Tinka itself, on a board as well as opened
+alone. Put only pages you trust on a board.
+
 Hover the title (after a moment), click it or tap it for **where you are**: Home →
 the boards above → this board → this Tinka → its own board, then a numbered list of
 what sits beside it on this board, and any other boards that also show it. A
@@ -335,8 +338,10 @@ Hovering never takes the cursor out of what you are typing; with nothing else to
 into, just start typing to search. The pin docks it and the
 board makes room (remembered in this browser; wide windows only).
 
-- **Recent** lists boards by their newest change, with a picture, what happened and
-  when. Changes close together are one run: "Added 13 Tinkas" opens the list in
+- **Recent** starts with the boards you were on last. The first is the one before this:
+  ⌘/Ctrl-K, then Enter, takes you back and forth between two boards. **Everything you
+  opened** lists the Tinkas you opened, by day. Below, boards by their newest change, with a
+  picture, what happened and when. Changes close together are one run: "Added 13 Tinkas" opens the list in
   place, and choosing the row goes to the board, frames everything that changed and
   rings it for a moment.
 - **This board** lists its Tinkas and boards, newest first. Pointing at a row
@@ -351,7 +356,7 @@ do not match and never hides or moves one. Choosing a result opens its board and
 the focus on the card. Legacy boards can be found by board name; legacy experiment
 contents are not searched.
 
-**Dates on cards.** Cards on a board and on Home carry the date they last changed on
+**Dates on cards.** Cards on a board carry the date they last changed on
 their top edge, and the newest are marked in green. Point at a date for the exact
 times; "No later than" means the record could be a move rather than an edit. When
 there is little room the time goes first, then the date; the newest keeps a mark.
@@ -811,6 +816,20 @@ Config, boards, notes, logs, and PID state must stay outside the app directory. 
 
 See [operations](docs/README.md), [release packaging](docs/RELEASE.md), and [maintainer guidance](AGENTS.md). Tinka is open source under the [MIT License](LICENSE).
 
+**A board opens where you left it.** Tinka keeps the spot you were looking at, how far
+you had zoomed, and what you had open. After a day, or when something was added, a short
+line says so: "You were here 2 days ago", **8 new since** (frames them) and **Start of the
+board**. The spot belongs to things, not to the window: another window size keeps the same
+card in the middle, and you go along with a card that was moved. A link to a card or a
+comment still goes there.
+
+Home opens with **Where you were**: the last boards you read, each shown as it will open,
+with its place, when, what is new since and the questions waiting for you. The last one is
+large, with the last things you opened on it. Under it, questions on any other board.
+**Other boards** holds the rest, each board once. What you read is known only to this
+browser, is saved nowhere in the project and never leaves the computer; another browser
+starts with just your boards.
+
 Boards on Home appear last-changed first, including graph and legacy boards
 together. A board's Grid keeps the board's own order unless you choose **Last
 changed** or **Name** at its top; that is only a view, remembered in this browser.
@@ -819,11 +838,18 @@ each retained round, sorting only among board-card slots. Other items, Canvas
 geometry, saved review order and reader comparison order stay intact. Renames,
 notes and edits do not change this display order. Equal dates retain source order;
 boards with missing or invalid dates follow dated boards in source order.
-Each Home card's window is a miniature of the board — its regions and tiles at their real positions, with saved images and a few live HTML thumbnails — or, for boards too sprawling to read that small, a collage of four items; the same window appears on board-tiles inside boards. Select Home cards the same way as tiles: the corner circle, Shift/⌘/Ctrl-click or a drag box on empty space, then act from the floating selection bar. Every Home card carries the date anything
-on its board last changed, and a neutral **New** marker for boards created in the
-last 24 hours. Find opens the search panel (/ or ⌘/Ctrl-K), and the sort control
-offers **Last changed** (the default), **Newest created** and **Name**; the choice is
-remembered in this browser.
+Each Home card's window is a miniature of the board — its regions and tiles at their real positions, with saved images and a few live HTML thumbnails — or, for boards too sprawling to read that small, a collage of four items; the same window appears on board-tiles inside boards. Select Home cards the same way as tiles: the corner circle, Shift/⌘/Ctrl-click or a drag box on empty space, then act from the floating selection bar. Every other board on Home carries the date anything
+on it last changed, and a neutral **New** marker for boards created in the
+last 24 hours. Find opens the search panel (/ or ⌘/Ctrl-K). The button beside **Other
+boards** sorts by **Last changed** (the default), **Newest created** or **Name**, and
+changes between Grid and Canvas; the choice is remembered in this browser. **Favorites**
+stands there as soon as you have one. The menu under the project's name holds its folder,
+Appearance and **Archive**.
+
+**Rename a board** where its name stands: click the name on the board, or choose
+**Rename…** in the selection bar's More menu on Home. Enter or a press
+elsewhere in Tinka saves, Escape keeps the old name. A name half typed when you close the
+page is never saved by itself; it stands in the field the next time. Renaming and archiving offer **Undo** right there.
 
 Tile surfaces use opaque tonal stone in Light and green-stone in Dark, with
 14-unit host insets and no decorative resting outline. Authored preview content
@@ -849,8 +875,8 @@ box, the newest come first and the others after those are saved or thrown away.
 Kept words stay until they are saved, thrown away, or the browser's data is cleared.
 **Cancel** throws away what you typed on the board, **Start over** what is in a form;
 closing a form with × or Escape, and Escape in Quick jot, keep them for next time. A
-notice says so when the browser has no room left to keep words. While a document is
-open in the reader, that message can be hidden behind it. If the whole browser or the
+notice says so when the browser has no room left to keep words. It appears in front of an
+opened document too. If the whole browser or the
 computer dies, the last few seconds can be missing. The words are not in another browser, a private window or at another port.
 Pages opened by Tinka 1.24 or earlier do not keep text in an open editor, so finish
 what you are typing before the update to 1.25.

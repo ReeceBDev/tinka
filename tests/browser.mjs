@@ -37,7 +37,7 @@ try{
     assert(report.includes(instance.url));
     instance.page=await context.newPage();instance.page.on('pageerror',error=>errors.push(error.message));
     await instance.page.goto(instance.url);
-    await instance.page.waitForFunction(label=>document.querySelector('#workspace-name').textContent===`Tinka / ${label}`,label);
+    await instance.page.waitForFunction(label=>document.querySelector('#workspace-name').textContent===label,label);
     assert.equal(await instance.page.title(),`Tinka / ${label}`);
   }
   const [a,b]=instances;assert.notEqual(a.url,b.url);
@@ -958,6 +958,8 @@ try{
   const longLabel=()=>h.evaluate(()=>{for(const el of document.querySelectorAll('.brand'))el.title='Tinka / A rather long project label';});
   await longLabel();
   await sweep('reader header, long titles and reload banner',{root:'.reader-header',groups:['.brand','#close-reader','.reader-title-row','.chrome-actions'],pseudoTargets:'#reader-update'});
+  // A board opens where it was left, with what was open then; this part starts fresh.
+  await h.goto(a.url);await h.evaluate(()=>{for(const key of Object.keys(localStorage))if(key.endsWith('/place'))localStorage.removeItem(key);});
   await h.goto(`${a.url}boards/sweep-long/`);
   await h.waitForFunction(()=>!document.querySelector('#reader-dialog').open&&document.querySelector('#live-status').textContent.startsWith('Live'));
   await longLabel();

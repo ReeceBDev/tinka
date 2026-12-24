@@ -1,7 +1,5 @@
 .appearance-control{display:inline-flex;align-items:center;gap:6px;flex:none;font:12px/1.3 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:var(--muted)}
-.appearance-control select{width:auto;min-height:40px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:var(--ink);font:inherit;cursor:pointer}
 .canvas-header .appearance-control{margin-left:8px}
-.masthead .appearance-control{margin-left:12px}
 @media(max-width:700px){.appearance-control span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
 
 /* Tinka is the frame around the work. Keep its night surfaces neutral; artwork,
@@ -19,7 +17,7 @@ html[data-appearance="dark"] :is(.board-info,.workspace-selection,.workspace-dia
 html[data-appearance="dark"] :is(.workspace-dialog input,.workspace-dialog textarea,.workspace-dialog select,.workspace-context textarea,.workspace-context-note textarea,.feedback-panel textarea,.feedback-settings input,#reader-note,#agent-prompt,dialog input,dialog textarea){background:var(--night);color:var(--ink);border-color:var(--control-line)}
 html[data-appearance="dark"] :is(input,textarea)::placeholder{color:var(--muted);opacity:1}
 html[data-appearance="dark"] :is(.workspace-dialog p,.workspace-dialog label,.workspace-context-note,.workspace-context-row>span,.workspace-item-controls>footer span,.agent-dialog label,.agent-dialog-bottom span,.size-menu small,.size-hint,.size-value,.chev,.type-glyph,.back kbd){color:var(--muted)}
-html[data-appearance="dark"] :is(.workspace-dialog button,.workspace-context button,.feedback-panel button,.feedback-ballot button,.appearance-control select){color:var(--ink);border-color:var(--control-line)}
+html[data-appearance="dark"] :is(.workspace-dialog button,.workspace-context button,.feedback-panel button,.feedback-ballot button){color:var(--ink);border-color:var(--control-line)}
 html[data-appearance="dark"] :is(.workspace-appearance-buttons button[aria-pressed="true"],.feedback-ballot button[aria-pressed="true"]){background:var(--soft);border-color:var(--focus)}
 html[data-appearance="dark"] :is(.workspace-primary,.primary,#copy-agent-prompt,.feedback-composer [data-feedback-post]){background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 html[data-appearance="dark"] :is(.workspace-primary,.primary,#copy-agent-prompt,.feedback-composer [data-feedback-post]):enabled:hover{background:var(--accent-hover);border-color:var(--accent-hover);color:var(--on-accent)}

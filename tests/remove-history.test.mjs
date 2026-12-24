@@ -64,7 +64,18 @@ test('invalid whole batches, stale revisions, replay conflicts and repeated remo
   const after=await f.snapshot();
   await assert.rejects(()=>f.op('remove',{boardId:f.board.boardId,placementIds:[f.ids[1],f.ids[0]]}),{status:404});
   assert.deepEqual(await f.snapshot(),after);
+  // Another card that moved meanwhile stays where it is; the removed one comes back beside it.
   await f.op('updatePlacement',{boardId:f.board.boardId,placementId:f.ids[1],patch:{x:300}});
+  const back=await f.op('restoreMovement',{history:removed.history});
+  const placement=async id=>(await f.snapshot()).boards.find(b=>b.id===f.board.boardId).placements.find(p=>p.id===id);
+  assert.equal((await placement(f.ids[0])).removedAt,undefined);
+  assert.equal((await placement(f.ids[1])).x,300);
+  // Redo would take the card away again. Somebody moved it since, so that refuses.
+  await f.op('updatePlacement',{boardId:f.board.boardId,placementId:f.ids[0],patch:{x:777}});
+  const moved=await f.snapshot();
+  await assert.rejects(()=>f.op('restoreMovement',{history:back.history}),{status:409});
+  assert.deepEqual(await f.snapshot(),moved);
+  // The first receipt has nothing left to put back.
   const conflict=await f.snapshot();
   await assert.rejects(()=>f.op('restoreMovement',{history:removed.history}),{status:409});
   assert.deepEqual(await f.snapshot(),conflict);

@@ -40,6 +40,9 @@ try {
  const context=await browser.newContext({viewport:{width:390,height:844},reducedMotion:'reduce'});
  await context.addInitScript(()=>{window.__visible=true;window.__pageMarker='unchanged';Object.defineProperty(document,'hidden',{configurable:true,get:()=>!window.__visible});});
  await context.clock.install({time:tick});
+ // A check is over for the script only when the pages have its answer: the store is written, and the next one is planned, after the count goes up.
+ const asking=new Set();context.on('request',r=>{if(r.url().endsWith('/api/update/preference'))asking.add(r);});for(const end of ['requestfinished','requestfailed'])context.on(end,r=>asking.delete(r));
+ const answered=async()=>{await until(()=>!asking.size);await Promise.all(context.pages().map(p=>p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>done())))));};
  const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));
  await page.goto(base+'/boards/notes/');await page.locator('.workspace-card').first().waitFor();await until(()=>calls===1);
  await page.locator('#viewport').focus();await page.keyboard.press('ControlOrMeta+a');
@@ -56,14 +59,14 @@ try {
  ok(calls===1,'A second tab reuses the project check');
  const state=()=>readFile(updateContext_.statePath,'utf8').then(JSON.parse);
  const beforeRead=await readFile(updateContext_.statePath,'utf8');await updates.view();ok(await readFile(updateContext_.statePath,'utf8')===beforeRead,'GET/view stays read-only');
- tick+=CHECK_INTERVAL+100;await context.clock.fastForward(CHECK_INTERVAL+100);await until(async()=>calls===2&&(await state()).checkedAt===tick);
+ tick+=CHECK_INTERVAL+100;await context.clock.fastForward(CHECK_INTERVAL+100);await until(async()=>calls===2&&(await state()).checkedAt===tick);await answered();
  ok(calls===2,'Two visible due tabs make one external check under the shared app lock');
  const visible=async(p,value)=>p.evaluate(value=>{window.__visible=value;document.dispatchEvent(new Event('visibilitychange'));},value);
  await visible(page,false);await visible(peer,false);
  tick+=CHECK_INTERVAL*2;await context.clock.fastForward(CHECK_INTERVAL*2);await new Promise(resolve=>setTimeout(resolve,100));ok(calls===2,'Hidden tabs make no scheduled discovery requests');
- await visible(peer,true);await until(()=>calls===3);ok(calls===3,'Foreground return checks when due');
+ await visible(peer,true);await until(()=>calls===3);await answered();ok(calls===3,'Foreground return checks when due');
  const lastSuccess=(await state()).lastSuccessfulCheckAt;fail=true;
- tick+=CHECK_INTERVAL+100;await context.clock.fastForward(CHECK_INTERVAL+100);await until(async()=>calls===4&&(await state()).checkError);
+ tick+=CHECK_INTERVAL+100;await context.clock.fastForward(CHECK_INTERVAL+100);await until(async()=>calls===4&&(await state()).checkError);await answered();
  ok((await state()).lastSuccessfulCheckAt===lastSuccess,'A failed attempt retains the successful timestamp');
  ok((await peer.locator('.update-chip').textContent()).includes(next.replace(/\.0$/,'')),'A failed check keeps the prior newer offer');
  await peer.locator('.update-chip').click();ok((await peer.locator('.update-check-status').textContent()).includes('Could not refresh update information. Last successful check:'),'A retained offer explains failed refresh and last successful date');

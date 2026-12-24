@@ -197,7 +197,8 @@ export class WorkspaceClient {
   }
 }
 /** `action` adds one button to the notice; `run` is what it does. */
-export function toast(message, {action, run, seconds = action ? 12 : 6} = {}) {
+// stay: the notice waits until the person goes on to something else, and only then runs out.
+export function toast(message, {action, run, seconds = action ? 12 : 6, stay = false} = {}) {
   let node = document.getElementById("workspace-toast");
   if (!node) {
     node = document.createElement("div");
@@ -206,6 +207,15 @@ export function toast(message, {action, run, seconds = action ? 12 : 6} = {}) {
     node.setAttribute("role", "status");
     document.body.append(node);
   }
+  // In front of whatever is open. An opened Tinka is a modal dialog, which makes everything outside
+  // it unusable, so there the notice belongs to it; closing takes it back to the board.
+  const reader = document.getElementById("reader-dialog"), home = reader?.open ? reader : document.body;
+  if (node.parentElement !== home) home.append(node);
+  if (home === reader) reader.addEventListener("close", () => {
+    if (node.parentElement === reader) { document.body.append(node); if (!node.hidden) node.showPopover?.(); }
+  }, {once:true});
+  node.popover = "manual";
+  if (node.matches(":popover-open")) node.hidePopover();
   node.textContent = message;
   if (action) {
     const button = Object.assign(document.createElement("button"), {type:"button", textContent:action});
@@ -213,10 +223,16 @@ export function toast(message, {action, run, seconds = action ? 12 : 6} = {}) {
     node.append(" ", button);
   }
   node.hidden = false;
+  node.showPopover?.();
   clearTimeout(node.timer);
-  node.timer = setTimeout(() => {
-    node.hidden = true;
-  }, seconds * 1000);
+  node.goOn?.abort();
+  const runOut = () => { node.timer = setTimeout(() => { node.hidden = true; }, seconds * 1000); };
+  if (!stay) { runOut(); return; }
+  const {signal} = node.goOn = new AbortController();
+  for (const type of ["pointerdown", "keydown"]) addEventListener(type, event => {
+    if (node.contains(event.target)) return;
+    node.goOn.abort(); runOut();
+  }, {capture:true, signal});
 }
 export function showFailure(error) {
   const d = makeDialog(
@@ -230,6 +246,9 @@ export function showFailure(error) {
 export function bindBackdropDismiss(dialog, dismiss = () => dialog.close()) {
   const outside = event => {
     if (event.target !== dialog) return false;
+    // A notice lies in front of the dialog but cannot be pressed there; that is no press beside it.
+    const notice = document.querySelector("#workspace-toast:popover-open")?.getBoundingClientRect();
+    if (notice && event.clientX >= notice.left && event.clientX < notice.right && event.clientY >= notice.top && event.clientY < notice.bottom) return false;
     const {left,right,top,bottom} = dialog.getBoundingClientRect();
     return event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom;
   };

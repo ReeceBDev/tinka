@@ -125,6 +125,9 @@ markers; put project-owned guidance outside them.
    as described in [Make the work visible](#make-the-work-visible). Add board intros,
    checklists, status callouts, and connectors directly on the board with
    `text.create`, `sticky.create`, `arrow.create`, and the other Tinka tools.
+   An HTML page runs live, with the same rights as Tinka itself: add only pages
+   that you or the user trust, and show the user a page that came from somebody
+   else, or ask, before you add it.
 5. Check the rendered board, then give the user the link to exactly what you
    added or changed: the `link` in the call's result (below), not just the board
    or Home.
@@ -502,7 +505,8 @@ evaluation; `ready` means it was evaluated. The `status` command takes those fou
 state. Reserved and building items cannot be opened, and board covers show their title
 instead of a preview.
 
-Register the project-controlled resource folder once through `updateWorkspace`,
+Register the project-controlled resource folder once through `updateWorkspace`
+with the Tinka command (web requests cannot register folders),
 then reference files by `{rootId,path}`. Keep file payloads, app processes and
 start instructions owned by the controlling project. A title-only item is valid.
 An item with a child board can also have content. Use `reference` to share canonical
@@ -640,7 +644,7 @@ renders every date with one readable formatter in the viewer's local time zone:
 a weekday and time for 2–6 days back ("Sat, 9:12 AM"), then "Oct 21" this year or
 "Oct 28, 2025" for earlier years; future or clock-skewed times read "just now".
 The exact time ("Tuesday, November 3, 2026 at 3:58 PM") is one hover away. Cards
-on a board and on Home carry one tag with the date they last changed; hover adds when
+on a board carry one tag with the date they last changed, boards on Home show it under their name; hover adds when
 they were created, and the Inspector shows both. When
 you write about dates in board text or handoffs, prefer the same forms rather
 than "3 days ago", which hides the time and cannot be placed on a calendar.

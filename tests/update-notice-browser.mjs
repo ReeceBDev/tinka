@@ -296,8 +296,10 @@ try {
   ({context, page} = await open(1440, 'light', `${base}/`));
   const bgHome = await context.newPage();
   bgHome.on('pageerror', error => errors.push(error.message));
+  // The second tab hears of an update over its live connection, which Home opens last.
+  const listening = bgHome.waitForResponse(response => response.url().includes('/api/events') && response.ok());
   await bgHome.goto(`${base}/`);
-  await bgHome.locator('#connection').waitFor({state: 'attached'});
+  await bgHome.locator('#connection').waitFor({state: 'attached'}); await listening;
   await page.evaluate(() => { window.__marker = 'before-home-reload'; });
   await bgHome.evaluate(() => { window.__marker = 'before-home-reload'; });
   await chip(page).waitFor();

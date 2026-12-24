@@ -24,6 +24,8 @@ try{
   const saved=async()=>((await read()).homeLayout||{});
   const wait=async predicate=>{for(let n=0;n<100;n++){if(await predicate())return;await page.waitForTimeout(50);}throw Error('Condition did not settle: '+JSON.stringify({saved:await saved(),writes,errors,history:await page.evaluate(()=>Object.fromEntries(Object.entries(sessionStorage))),dialogs:await page.locator("dialog[open]").allTextContents(),toasts:await page.locator('.workspace-toast').allTextContents()}));};
   const cards=page.locator('[data-home-board][data-home-item]'),bar=page.locator('[data-home-selection]');
+  // Grid and Canvas stand in the menu that also sorts the boards.
+  const menu=page.locator('#sort-button'),layout=async mode=>{await menu.click();await page.locator(`[data-home-layout=${mode}]`).click();};
   const select=async()=>{await page.keyboard.press('Control+a');await bar.waitFor();};
   await page.goto(base);await cards.nth(2).waitFor();assert.equal(await page.locator('[data-home-layout=grid]').getAttribute('aria-pressed'),'true');
   const original=await read();
@@ -43,9 +45,9 @@ try{
   // Grid restores normal order without changing any saved geometry; Arrange stays available.
   // The view buttons wait for the redo to finish; Undo is available again once it has.
   await page.locator('[data-home-undo]:enabled').waitFor();
-  await page.locator('[data-home-layout=grid]').click();await select();assert(await bar.getByRole('button',{name:'Arrange',exact:true}).isVisible());assert.deepEqual(await saved(),aligned);
+  await layout('grid');await select();assert(await bar.getByRole('button',{name:'Arrange',exact:true}).isVisible());assert.deepEqual(await saved(),aligned);
   await page.reload();await cards.nth(2).waitFor();assert.equal(await page.locator('[data-home-layout=grid]').getAttribute('aria-pressed'),'true');
-  await page.locator('[data-home-layout=canvas]').click();await select();await bar.getByRole('button',{name:'Arrange',exact:true}).click();await page.getByRole('button',{name:'Tidy into grid',exact:true}).click();await wait(async()=>JSON.stringify(await saved())!==JSON.stringify(aligned));
+  await layout('canvas');await select();await bar.getByRole('button',{name:'Arrange',exact:true}).click();await page.getByRole('button',{name:'Tidy into grid',exact:true}).click();await wait(async()=>JSON.stringify(await saved())!==JSON.stringify(aligned));
   await bar.getByRole('button',{name:'Clear selection'}).click();
   const first=cards.first(),id=await first.getAttribute('data-home-board'),beforeDrag=await saved(),box=await first.boundingBox();
   await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+box.width/2+50,box.y+box.height/2+35,{steps:8});await page.mouse.up();await wait(async()=>(await saved())[id].x===beforeDrag[id].x+50);
@@ -54,12 +56,12 @@ try{
   // Focused controls keep Enter and arrow keys; canceled drags do not consume
   // the next intended click or accidentally navigate/open a selected board.
   await first.locator('[data-home-select]').click();
-  await page.locator('[data-home-layout=grid]').focus();await page.keyboard.press('Enter');assert.equal(await page.locator('[data-home-layout=grid]').getAttribute('aria-pressed'),'true');assert(page.url().replace(/\/$/,'')===base);
-  await page.locator('[data-home-layout=canvas]').focus();await page.keyboard.press('Enter');assert.equal(await page.locator('[data-home-layout=canvas]').getAttribute('aria-pressed'),'true');
-  const nativeBefore=await saved();await page.locator('[data-home-layout=canvas]').focus();await page.keyboard.press('ArrowRight');assert.deepEqual(await saved(),nativeBefore);
+  await menu.click();await page.locator('[data-home-layout=grid]').focus();await page.keyboard.press('Enter');assert.equal(await page.locator('[data-home-layout=grid]').getAttribute('aria-pressed'),'true');assert(page.url().replace(/\/$/,'')===base);
+  await menu.click();await page.locator('[data-home-layout=canvas]').focus();await page.keyboard.press('Enter');assert.equal(await page.locator('[data-home-layout=canvas]').getAttribute('aria-pressed'),'true');
+  const nativeBefore=await saved();await menu.click();await page.locator('[data-home-layout=canvas]').focus();await page.keyboard.press('ArrowRight');assert.deepEqual(await saved(),nativeBefore);await menu.click();
   await bar.getByRole('button',{name:'Clear selection'}).click();
   const cancelBox=await first.boundingBox();await page.mouse.move(cancelBox.x+80,cancelBox.y+80);await page.mouse.down();await page.mouse.move(cancelBox.x+120,cancelBox.y+120,{steps:5});await page.keyboard.press('Escape');await page.mouse.up();assert.deepEqual(await saved(),nativeBefore);
-  await page.locator('[data-home-layout=grid]').click();assert.equal(await page.locator('[data-home-layout=grid]').getAttribute('aria-pressed'),'true');await page.locator('[data-home-layout=canvas]').click();
+  await layout('grid');assert.equal(await page.locator('[data-home-layout=grid]').getAttribute('aria-pressed'),'true');await layout('canvas');
   // A real intervening workspace write rejects stale Home geometry atomically.
   await first.locator('[data-home-select]').click();await page.keyboard.down('Shift');await cards.nth(1).locator('[data-home-select]').click();await page.keyboard.up('Shift');
   await bar.getByRole('button',{name:'Arrange',exact:true}).click();assert(await page.getByRole('button',{name:'Distribute horizontally',exact:true}).isDisabled());await page.keyboard.press('Escape');

@@ -61,14 +61,16 @@ test('file imports preserve original bytes, safe names, one revision and one pla
     {name:'../../weird<script>.jpg',bytes:png},{name:'../../weird<script>.jpg',bytes:pdf}]);
   assert.equal(replay.status,200);assert.equal((await replay.json()).replayed,true);
   assert.equal((await readWorkspace(f.config)).revision,2);
-  await applyOperation(f.config,{type:'review',itemId:result.result.itemIds[0],patch:{note:'Later review'}});
+  await applyOperation(f.config,{type:'review',itemId:result.result.itemIds[0],patch:{note:'Later review',star:true}});
+  await assert.rejects(applyOperation(f.config,{type:'restoreMovement',history:result.history}),{status:409,message:'Somebody has written a note on it since.'});
+  await applyOperation(f.config,{type:'review',itemId:result.result.itemIds[0],patch:{note:''}});
   const undo=await applyOperation(f.config,{type:'restoreMovement',history:result.history});
   assert.equal((await readWorkspace(f.config)).boards.find(b=>b.id==='ideas').placements.length,0);
   for(const resource of result.result.resources)assert((await readFile(path.join(f.boards,'imports',resource.path))).length);
   await applyOperation(f.config,{type:'restoreMovement',history:undo.history});
   const restored=await readWorkspace(f.config);
   assert.deepEqual(restored.boards.find(b=>b.id==='ideas').placements,board.placements);
-  assert.equal(restored.items.find(i=>i.id===result.result.itemIds[0]).review.note,'Later review');
+  assert.equal(restored.items.find(i=>i.id===result.result.itemIds[0]).review.star,true);
 });
 
 test('mixed or invalid batches never mutate metadata or write originals',async t=>{

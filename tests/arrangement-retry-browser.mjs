@@ -129,14 +129,14 @@ try{
     await page.waitForFunction(()=>!document.querySelector('.workspace-toast'),null,{timeout:15000}).catch(()=>{});
     requests=[];armed={type,inject};await action();
     // Wait for the action's final response, then for its failure feedback.
-    await until(async()=>requests.some(r=>r.type===type)&&(await page.locator('dialog[open]').count()>0||(await page.locator('.workspace-toast').allTextContents()).some(t=>/could not apply|changed/i.test(t))),8000);
+    await until(async()=>requests.some(r=>r.type===type)&&(await page.locator('dialog[open]').count()>0||(await page.locator('.workspace-toast').allTextContents()).some(t=>/was not undone|changed/i.test(t))),8000);
     await page.waitForTimeout(300);
     const dialog=await page.locator('dialog[open]').count(),toast=await page.locator('.workspace-toast').allTextContents();armed=null;
     const kept=await until(expect,3000);await closeDialog();
     results[name]={dialog,toast:toast.join(' | ').slice(0,160),otherWriterKept:kept,requests:requests.map(r=>`${r.type}:${r.status}`)};console.log(name.padEnd(30),JSON.stringify(results[name]));
     if(!kept)failures.push(`${name}: another writer's change was overwritten`);
     if(message==='dialog'&&!dialog)failures.push(`${name}: no failure dialog`);
-    if(message==='toast'&&!toast.some(t=>/could not apply/i.test(t)))failures.push(`${name}: no history conflict notice`);
+    if(message==='toast'&&!toast.some(t=>/^“[^”]+” was not undone, because it has been changed again since\./.test(t)))failures.push(`${name}: no history conflict notice`);
     await settle();
   };
   await page.keyboard.press('Escape');await page.evaluate(()=>document.activeElement?.blur());
@@ -151,13 +151,14 @@ try{
   await conflict('conflict-decoration','updateDecoration',()=>op({type:'updateDecoration',boardId:P,decorationId:'then',patch:{x:620}}),
     ()=>page.keyboard.press('ArrowDown'),{expect:async()=>(await decoration('then')).x===620&&(await decoration('then')).y===320,message:'dialog'});
   await page.keyboard.press('Escape');await page.evaluate(()=>document.activeElement?.blur());
-  // Record a fresh movement to undo, then let another writer change the same board.
+  // Record a fresh movement to undo, then let another writer change the same width. A change
+  // elsewhere, even of this card's place, no longer refuses the undo.
   const freshWidth=(await placement(P,A.id)).width;
   await grip.press('Shift+ArrowRight');
   await until(async()=>(await placement(P,A.id)).width===freshWidth+10);await page.keyboard.press('Escape');await page.evaluate(()=>document.activeElement?.blur());await settle();
   await page.waitForFunction(()=>document.getElementById('workspace-undo')?.disabled===false);
-  await conflict('conflict-history','restoreMovement',()=>op({type:'updatePlacement',boardId:P,placementId:A.id,patch:{x:520}}),
-    ()=>page.keyboard.press('ControlOrMeta+z'),{expect:async()=>(await placement(P,A.id)).x===520,message:'toast'});
+  await conflict('conflict-history','restoreMovement',()=>op({type:'updatePlacement',boardId:P,placementId:A.id,patch:{width:freshWidth+50}}),
+    ()=>page.keyboard.press('ControlOrMeta+z'),{expect:async()=>(await placement(P,A.id)).width===freshWidth+50,message:'toast'});
   await writeFile(path.join(evidence,'arrangement-retry-results.json'),JSON.stringify(results,null,2));
   assert.deepEqual(failures,[],failures.join('\n'));assert.deepEqual(errors,[]);
   console.log(JSON.stringify({passed:true,evidence,checks:'move into board, cover lift, Parent drop, port arrow, card/sticky nudges, direct card/sticky resize and undo/redo survive an unrelated revision; placement, decoration and history conflicts still reject'}));

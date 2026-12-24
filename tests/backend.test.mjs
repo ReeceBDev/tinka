@@ -187,11 +187,13 @@ test('custom folders, dependencies, and outside-round variants affect the right 
   const afterDependency=await json('/api/boards/sample/live');
   assert.notEqual(afterVariant.concepts['first/custom'].revision,afterDependency.concepts['first/custom'].revision);
 });
-test('stop refuses a PID record that cannot prove ownership',async()=>{
+test('stop never signals a PID that is another program; it clears the left-over record and says so',async()=>{
   const pid=runtimePaths(config).pid;
   await writeFile(pid,JSON.stringify({pid:process.pid,configPath:config.configPath,token:'00000000-0000-0000-0000-000000000000'}));
   assert.equal(await ownedProcess(JSON.parse(await readFile(pid,'utf8')),config),false);
-  await assert.rejects(stopManaged(config),/ownership/);
+  let said='';await stopManaged(config,lines=>{said=lines;});
+  assert.match(said,/^Tinka was not shut down properly last time\. That is cleared up now; it is not running\.\nDetail: .*PID \d+.*not touched\.\n$/);
+  await assert.rejects(readFile(pid),{code:'ENOENT'});assert.equal(JSON.parse(await readFile(runtimePaths(config).old,'utf8')).pid,process.pid);
 });
 test('managed start and stop own only their recorded process',async()=>{
   const probe=net.createServer();

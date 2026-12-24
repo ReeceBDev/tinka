@@ -8,6 +8,7 @@ import {loadConfig} from '../lib/config.mjs';
 import {applyOperation,getBoardSnapshot} from '../lib/workspace.mjs';
 import {stackOrder} from '../public/stacking.js';
 import {createAppServer,closeAppServer} from '../server.mjs';
+import {savedOperation} from './tile-test-helpers.mjs';
 
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE?pathToFileURL(process.env.PLAYWRIGHT_MODULE).href:'playwright');
 const fixture=await mkdtemp(path.join(tmpdir(),'tinka-grouping-'));
@@ -43,7 +44,7 @@ try {
   const draw=id=>page.locator(`#world [data-decoration="${id}"]`);
   const selectionBar=page.locator('#workspace-selection');
   const groupButton=page.locator('.selection-actions-menu [data-bulk="canvas-group"]');
-  const expectGroup=async label=>{await selectionBar.locator('[data-selection-more]').click();await groupButton.getByText(label,{exact:true}).waitFor();await page.keyboard.press('Escape');};
+  const expectGroup=async label=>{await page.waitForFunction(()=>document.getElementById('workspace-paste')?.disabled===false);await page.waitForTimeout(500);await selectionBar.locator('[data-selection-more]').click();await groupButton.getByText(label,{exact:true}).waitFor();await page.keyboard.press('Escape');};
   const drawingGroup=page.locator('[data-whiteboard-action="canvas-group"]');
   const center=async element=>{
     const box=await element.boundingBox();
@@ -51,7 +52,7 @@ try {
   };
   const action=async(type,run)=>{
     const pending=page.waitForResponse(response=>response.url()===base+'/api/operations'&&
-      response.request().method()==='POST'&&response.request().postDataJSON()?.type===type);
+      response.request().method()==='POST'&&savedOperation(response.request())?.type===type);
     await run();
     const response=await pending,body=await response.json();
     assert.equal(response.status(),200,JSON.stringify(body));

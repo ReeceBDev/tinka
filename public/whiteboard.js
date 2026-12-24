@@ -164,7 +164,7 @@ export function decorationMarkup(d, board, origin, selected=false, overrides, in
   if(current.sticker){
     const angle=Number.isFinite(current.rotation)?current.rotation:0;
     const handles=selected===true?`${stickerCorners}<button type="button" class="whiteboard-sticker-rotation" data-sticker-rotate aria-label="Rotate sticker" title="Drag to rotate, or use the arrow keys">${icon(icons.rotate)}</button>`:'';
-    return `<div tabindex="0" role="group" aria-label="${esc(`Sticker: ${current.text}`)}" class="workspace-decoration whiteboard-sticker${selected?' selected':''}" data-decoration="${esc(d.id)}" data-sticker style="left:${box.x+origin.x}px;top:${box.y+origin.y}px;width:${w}px;height:${h}px;z-index:${stackRank(board,'decoration',d.id)};--sticker-size:${Math.min(w,h)*.82}px;--sticker-angle:${angle}deg"><span class="whiteboard-sticker-glyph" aria-hidden="true">${esc(current.text)}</span>${handles}</div>`;
+    return `<div tabindex="0" role="group" aria-label="${esc(`Sticker: ${current.text}`)}" class="workspace-decoration whiteboard-sticker${selected?' selected':''}" data-decoration="${esc(d.id)}" data-sticker style="left:${box.x+origin.x}px;top:${box.y+origin.y}px;width:${w}px;height:${h}px;--stack:${stackRank(board,'decoration',d.id)};z-index:${stackRank(board,'decoration',d.id)};--sticker-size:${Math.min(w,h)*.82}px;--sticker-angle:${angle}deg"><span class="whiteboard-sticker-glyph" aria-hidden="true">${esc(current.text)}</span>${handles}</div>`;
   }
   const path = line ? linePath(resolved, current.route, current.bend) : null;
   const points = line ? lineSurfacePoints(path, box) : surfacePoints(box);
@@ -200,7 +200,7 @@ export function decorationMarkup(d, board, origin, selected=false, overrides, in
   const labelSize=d.type==='region'&&!container&&current.textSize!==undefined?captionSize(current):null;
   const appearance=nativeText?textStyleVariables(current,color,backdrop):drawingStyles(current,color,backdrop)+(labelSize===null?'':`--drawing-label-size:${labelSize}px;`);
   const sizedLabel=labelSize===null?'':' data-drawing-label-size';
-  return `<div tabindex="0" role="group" aria-label="${esc(line?'Arrow':container?'Container':shapeNames[current.shape]||current.type)}: ${esc(label||'Untitled')}" class="workspace-decoration decoration-${esc(d.type)} ${container?'whiteboard-container':current.shape?'whiteboard-shape shape-'+esc(current.shape):''}${line&&current.route==='curved'?' whiteboard-curved-arrow':''}${!line&&['small','large'].includes(current.textSize)?' text-size-'+current.textSize:''}${!line&&['left','center','right'].includes(current.textAlign)?' text-align-'+current.textAlign:''} ${selected?'selected':''}" data-decoration="${esc(d.id)}"${isPaletteColor(color)?' data-named-color':''}${face}${sizedLabel} style="left:${box.x+origin.x}px;top:${box.y+origin.y}px;width:${w}px;height:${h}px;z-index:${stackRank(board,'decoration',d.id)};${container?`--container-padding:${container.padding??16}px;`:''}${appearance}">${mark}${handles}</div>`;
+  return `<div tabindex="0" role="group" aria-label="${esc(line?'Arrow':container?'Container':shapeNames[current.shape]||current.type)}: ${esc(label||'Untitled')}" class="workspace-decoration decoration-${esc(d.type)} ${container?'whiteboard-container':current.shape?'whiteboard-shape shape-'+esc(current.shape):''}${line&&current.route==='curved'?' whiteboard-curved-arrow':''}${!line&&['small','large'].includes(current.textSize)?' text-size-'+current.textSize:''}${!line&&['left','center','right'].includes(current.textAlign)?' text-align-'+current.textAlign:''} ${selected?'selected':''}" data-decoration="${esc(d.id)}"${isPaletteColor(color)?' data-named-color':''}${face}${sizedLabel} style="left:${box.x+origin.x}px;top:${box.y+origin.y}px;width:${w}px;height:${h}px;--stack:${stackRank(board,'decoration',d.id)};z-index:${stackRank(board,'decoration',d.id)};${container?`--container-padding:${container.padding??16}px;`:''}${appearance}">${mark}${handles}</div>`;
 }
 
 export class Whiteboard {
@@ -329,6 +329,7 @@ export class Whiteboard {
     const template=document.createElement('template'); template.innerHTML=this.markup(d); const fresh=template.content.firstElementChild;
     // Whether it is drawn belongs to the view (drawn-cards.js), not to the drawing.
     if(el.classList.contains('is-away'))fresh.classList.add('is-away');
+    if(this.lifted?.has(d.id))fresh.classList.add('is-lifted');
     for(const attr of [...el.attributes])if(!fresh.hasAttribute(attr.name))el.removeAttribute(attr.name);
     for(const attr of fresh.attributes)if(el.getAttribute(attr.name)!==attr.value)el.setAttribute(attr.name,attr.value);
     el.classList.toggle('whiteboard-editing',this.editor?.id===d.id);
@@ -1193,15 +1194,20 @@ export class Whiteboard {
     await this.host.refresh({saveReview:false});this.sync();
   }
   async remove() {
-    const many=this.selectedDecorations();
-    if(many.length>1) {
-      // Several selected: one atomic board write removes them all.
-      const gone=new Set(many.map(d=>d.id));this.host.decorationSelection=new Set();this.connectMode=false;this.pendingFrom=null;
-      await this.host.history.group(`Delete ${gone.size} drawn elements`,()=>this.saveMany(this.host.snapshot.decorations.filter(d=>!gone.has(d.id))));this.sync();return;
+    const board=this.host.snapshot.id,many=this.selectedDecorations(),id=this.host.activeDecoration;
+    if(many.length<2&&!id)return;
+    if(many.length<2)this.cancelEdit({focus:false});
+    this.host.activeDecoration=null;this.host.decorationSelection=new Set();this.connectMode=false;this.pendingFrom=null;
+    try {
+      // Several selected: one write names them all, and leaves the rest of the board alone.
+      if(many.length>1)await this.host.history.group(`Delete ${many.length} drawn elements`,()=>this.host.writeStructural('remove',{boardId:board,placementIds:[],decorationIds:many.map(d=>d.id)}));
+      else await this.host.writeStructural('removeDecoration',{boardId:board,decorationId:id});
+    } catch(error) {
+      // Still there: say so, and leave them chosen.
+      if(many.length>1)this.host.decorationSelection=new Set(many.map(d=>d.id));else this.host.activeDecoration=id;
+      this.sync();showFailure(error);return;
     }
-    const id=this.host.activeDecoration;if(!id)return;
-    this.cancelEdit({focus:false});this.host.activeDecoration=null;this.connectMode=false;this.pendingFrom=null;
-    await this.host.writeStructural('removeDecoration',{boardId:this.host.snapshot.id,decorationId:id});await this.host.refresh({saveReview:false});this.sync();
+    await this.host.refresh({saveReview:false});this.sync();
   }
   // Everything typed and not yet saved, the open editor included, as it is right now.
   persistDrafts() {
@@ -1572,7 +1578,7 @@ export class Whiteboard {
       this.host.showContainerDrop(target.hit);
       const message=containerDropLabel(target.hit,target.inside&&target.source);
       this.hint.hidden=!message;this.hint.textContent=message;
-      document.querySelector(selector(d.id))?.classList.add('whiteboard-dragging');
+      if(!g.lifted){g.lifted=true;this.host.lift({decorationIds:[d.id]});}
     }
   }
   containerDropFor(d,screen) {
@@ -1589,7 +1595,7 @@ export class Whiteboard {
   }
   finish(settled) {
     const g=this.drag;this.drag=null;this.host.decorationGesture=false;this.hint.hidden=true;this.highlight(null);this.host.showGuides?.([]);
-    this.host.showContainerDrop(null);
+    this.host.showContainerDrop(null);if(g.lifted)this.host.lift(null);
     // A released drop keeps its geometry until the save reconciles or rolls back.
     this.syncDragGeometry(g.d,settled);this.host.updateHistoryControls();this.host.hooks.liveReady?.();return g;
   }

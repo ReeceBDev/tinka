@@ -164,15 +164,15 @@ try {
   await page.setViewportSize({width:1440,height:620});
   await page.evaluate(()=>scrollTo(0,260));
   const sd=await box('Alpha');
-  await drag({x:sd.x-18,y:sd.y+20},{x:sd.x+60,y:sd.y+60},{finish:false,mid:async()=>{await page.mouse.wheel(0,80);await page.waitForTimeout(150);await page.mouse.move(sd.x+62,sd.y+40);}});
+  await drag({x:sd.x-9,y:sd.y+20},{x:sd.x+60,y:sd.y+60},{finish:false,mid:async()=>{await page.mouse.wheel(0,80);await page.waitForTimeout(150);await page.mouse.move(sd.x+62,sd.y+40);}});
   await page.mouse.up();
   await expectSelected(['Alpha'],'marquee on a scrolled page selects what it covers');
-  await page.mouse.click(sd.x-18,sd.y-40);await expectSelected([]);
+  await page.mouse.click(sd.x-9,sd.y-40);await expectSelected([]);
   passed.push('marquee works with page scroll');
 
   // Dark theme: same ring and circle in the dark accent.
   await page.setViewportSize({width:1440,height:1000});await page.evaluate(()=>scrollTo(0,0));
-  await page.getByRole('combobox',{name:'Appearance'}).selectOption('system');
+  await page.locator('#project-menu-button').click();await page.locator('#project-menu [data-appearance-set=system]').click();await page.keyboard.press('Escape');
   await page.emulateMedia({colorScheme:'dark'});
   await card('Delta').locator('h3').click({modifiers:['Shift']});await card('Gamma').locator('h3').click({modifiers:['Shift']});
   await page.mouse.move(1400,980);await page.waitForTimeout(250);

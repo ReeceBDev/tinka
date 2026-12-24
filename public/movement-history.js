@@ -1,3 +1,8 @@
+import {isMacPlatform} from './reader-keys.js';
+
+// How many operations the server remembers, to answer a repeated request with its result.
+const REMEMBERED = 64;
+
 // Movement receipts are opaque server-authenticated inverses, scoped to one tab
 // and workspace. Canonical item content/review never enters this client history.
 export class MovementHistory {
@@ -7,6 +12,8 @@ export class MovementHistory {
     this.onChange = onChange;
     this.state = {undo:[],redo:[],seen:[]};
     this.busy = false;
+    this.patience = 1000;
+    this.mac = isMacPlatform();
     try {
       const saved = JSON.parse(sessionStorage.getItem(this.key) || "null");
       this.state.seen = (Array.isArray(saved?.seen) ? saved.seen : []).filter(id=>typeof id === "string").slice(-100);
@@ -27,9 +34,10 @@ export class MovementHistory {
     while (JSON.stringify(this.state).length > 2_000_000 && this.state.undo.length + this.state.redo.length > 1) {
       if (this.state.undo.length) this.state.undo.shift(); else this.state.redo.shift();
     }
-    try { sessionStorage.setItem(this.key,JSON.stringify(this.state)); } catch {}
+    this.save();
     this.onChange();
   }
+  save() { try { sessionStorage.setItem(this.key,JSON.stringify(this.state)); } catch {} }
   // Several writes made for one user action (a mixed Duplicate, a multi-edit) become
   // one entry: its receipts undo in reverse order and redo in the original order.
   async group(label, action) {
@@ -67,6 +75,21 @@ export class MovementHistory {
     this.state.redo = [];
     this.changed();
   }
+  // While agents write, the workspace moves on between reading and saving. That is no
+  // clash, so the same request goes out again for about a second.
+  async restore(history, operationId) {
+    const until = Date.now() + this.patience;
+    for (;;) {
+      try {
+        return await this.client.writeRechecked("restoreMovement",{history},
+          error => error.revision,{operationId,recordHistory:false,includeHistory:true});
+      } catch (error) {
+        if (error.code !== "WORKSPACE_REVISION_CHANGED" || Date.now() >= until) throw error;
+        if (Number.isSafeInteger(error.revision)) this.client.revision = Math.max(this.client.revision,error.revision);
+        await new Promise(resolve => setTimeout(resolve,10));
+      }
+    }
+  }
   async replay(direction) {
     if (!this.available(direction) || this.client.pendingWrites) return null;
     const entry = this.state[direction].at(-1);
@@ -74,26 +97,62 @@ export class MovementHistory {
     this.busy = true;
     this.onChange();
     try {
-      // The signed receipt makes the server compare every affected arrangement with
-      // the exact state it restores from, under the same lock. A revision-only
-      // rejection can therefore be resubmitted at the reported revision; a real
-      // arrangement change still rejects on the server.
-      const receipts = Array.isArray(entry.history) ? entry.history : [entry.history], reciprocal = [];
-      let response, failure, left = receipts.length;
-      for (let i = receipts.length - 1; i >= 0; i--) {
+      // The server puts back only what the step changed, and refuses when somebody
+      // changed the same thing since. A refused step (or part of a joined one) leaves
+      // the list, or it would block every older step; without an answer it stays.
+      // Both lists are saved after every part, so a reload in between loses nothing.
+      const receipts = [entry.history].flat(), lists = this.state;
+      let response, refused, failure, part = false;
+      entry.step ||= crypto.randomUUID();
+      while (receipts.length) {
+        // The request keeps its ID until there is an answer. If the answer got lost, the
+        // next try asks for that same undo and learns that it is done, with its way back.
+        entry.sent ||= crypto.randomUUID();
+        const from = this.client.revision;
+        this.save();
         try {
-          response = await this.client.writeRechecked("restoreMovement",{history:receipts[i]},
-            error => error.revision,{recordHistory:false,includeHistory:true});
-        } catch (error) { failure = error; break; }
-        left = i;
-        if (response.history) reciprocal.push(response.history);
+          response = await this.restore(receipts.at(-1),entry.sent);
+          if (response.history) {
+            let back = lists[opposite].at(-1);
+            if (back?.of !== entry.step) lists[opposite].push(back = {history:[],label:entry.label,of:entry.step});
+            back.history = [back.history,response.history].flat();
+          }
+          part = true;
+        } catch (error) {
+          // `lost`: the revision when a request got no answer. An answer that it does not know
+          // that request settles it, unless too much was saved since for it to remember.
+          if (!error.rejected) entry.lost ??= from;
+          else if (["UNDO_REFUSED","WORKSPACE_REVISION_CHANGED"].includes(error.code) &&
+              Math.max(error.revision || 0,this.client.revision) - entry.lost <= REMEMBERED) delete entry.lost;
+          if (error.code !== "UNDO_REFUSED") { failure = error; break; }
+          refused ||= Object.assign(error,{unsure:entry.lost !== undefined});
+        }
+        receipts.pop();
+        delete entry.sent;
+        delete entry.lost;
+        if (receipts.length) entry.history = [...receipts];
+        else lists[direction] = lists[direction].filter(other => other !== entry);
       }
-      // A grouped entry that stopped part way keeps what is left on this stack.
-      this.state[direction].pop();
-      if (failure && left) this.state[direction].push({history:left === 1 ? receipts[0] : receipts.slice(0,left),label:entry.label});
-      if (reciprocal.length) this.state[opposite].push({history:reciprocal.length === 1 ? reciprocal[0] : reciprocal,label:entry.label});
+      for (const back of lists[opposite]) if (back.history.length === 1) back.history = back.history[0];
       this.changed();
-      if (failure) throw failure;
+      const done = direction === "undo" ? "undone" : "redone";
+      const keys = direction === "undo" ? (this.mac ? "⌘Z" : "Ctrl+Z") : this.mac ? "⇧⌘Z" : "Ctrl+Shift+Z";
+      if (failure) {
+        if (["WORKSPACE_REVISION_CHANGED","WORKSPACE_BUSY"].includes(failure.code))
+          failure.notice = `“${entry.label}” is ${part ? `${done} only in part so far` : `not ${done} yet`}, because something else was being saved. Try ${keys} again.`;
+        throw failure;
+      }
+      if (refused) {
+        const reason = /^(It|Somebody) /.test(refused.message) ? `, because ${refused.message[0].toLowerCase()}${refused.message.slice(1)}` : `. ${refused.message}`;
+        // Asked before without an answer, and the server no longer remembers that request.
+        const said = refused.unsure ? `The connection broke off, so it is not certain whether “${entry.label}” was ${done}. Look at the board.`
+          : `“${entry.label}” was ${part ? `${done} only in part` : `not ${done}`}${reason}`;
+        refused.notice = refused.message = said +
+          (this.state[direction].length ? ` ${keys} again ${direction === "undo" ? "takes back the step before it" : "brings back the step after it"}.` : "");
+        refused.refused = {label:entry.label,direction};
+        refused.conflict = true; // refused for good, whatever the status
+        throw refused;
+      }
       return {label:entry.label,result:response.result};
     } finally {
       this.busy = false;

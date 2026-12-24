@@ -58,7 +58,9 @@ try{
  const name=()=>page.locator('#reader-name').textContent();
  const waitName=title=>page.waitForFunction(t=>document.querySelector('#reader-name')?.textContent===t,title,{timeout:5000});
  const plane=()=>page.evaluate(()=>{const m=new DOMMatrix(getComputedStyle(document.getElementById('reader-plane')).transform);return {zoom:m.a,x:m.e,y:m.f};});
- const openLab=async()=>{await page.goto(base+'/boards/lab/?from=product',{waitUntil:'load'});await page.locator('.workspace-card').first().waitFor();
+ // A board opens where it was left, with what was open; each part here starts fresh.
+ const openLab=async()=>{await page.goto(base+'/');await page.evaluate(()=>{for(const key of Object.keys(localStorage))if(key.endsWith('/place'))localStorage.removeItem(key);});
+  await page.goto(base+'/boards/lab/?from=product',{waitUntil:'load'});await page.locator('.workspace-card').first().waitFor();
   if(await page.locator('[data-mode="canvas"]').getAttribute('aria-pressed')!=='true'){await page.locator('#board-info-toggle').click();await page.locator('[data-mode="canvas"]').click();await page.keyboard.press('Escape');}};
  const openItem=async placementId=>{await page.locator(`[data-placement="${placementId}"] [data-open]`).first().click();await page.locator('#reader-dialog[open]').waitFor();await page.waitForTimeout(150);};
  const pill=['#reader-zoom-minus','#reader-zoom-toggle','#reader-zoom-plus','#reader-fit'];

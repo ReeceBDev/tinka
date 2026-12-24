@@ -27,7 +27,7 @@ async function fixture(t,{legacy=false}={}){
   }
   const config=await loadConfig(configPath),server=await listen(config,{port:0});
   const base=`http://127.0.0.1:${server.address().port}`;
-  t.after(async()=>{await new Promise(resolve=>server.close(resolve));await rm(root,{recursive:true,force:true});});
+  t.after(async()=>{await new Promise(resolve=>{server.close(resolve);server.closeAllConnections();});await rm(root,{recursive:true,force:true});});
   const get=async route=>{const response=await fetch(base+route);assert.equal(response.status,200,await response.clone().text());return response.json();};
   const write=(route,body,extra={})=>fetch(base+route,{method:'POST',headers:{'content-type':'application/json','x-tinka-workspace':config.workspaceId,...extra.headers},body:JSON.stringify(body),...Object.fromEntries(Object.entries(extra).filter(([key])=>key!=='headers'))});
   const op=async operation=>{const response=await write('/api/operations',operation);assert.equal(response.status,200,await response.clone().text());return response.json();};
@@ -152,7 +152,7 @@ test('declared resource roots preserve relative HTML assets, safe ranges and liv
   await writeFile(path.join(assets,'page','index.html'),'<link href="style.css" rel="stylesheet">');
   await writeFile(path.join(assets,'page','style.css'),'first');await writeFile(path.join(assets,'.secret'),'private');
   await writeFile(path.join(f.root,'outside.txt'),'outside');await symlink(path.join(f.root,'outside.txt'),path.join(assets,'escape.txt'));
-  await f.op({type:'updateWorkspace',patch:{resourceRoots:{payload:{path:path.relative(f.config.workspaceRoot,assets)}}}});
+  await applyOperation(f.config,{type:'updateWorkspace',patch:{resourceRoots:{payload:{path:path.relative(f.config.workspaceRoot,assets)}}}});
   await f.op({type:'createItem',boardId:'resources',item:{id:'html',title:'HTML',content:{kind:'html',resource:{rootId:'payload',path:'page/index.html'}}}});
   assert.equal((await fetch(f.base+'/resources/payload/page/index.html')).status,200);
   const asset=await fetch(f.base+'/resources/payload/page/style.css');assert.equal(await asset.text(),'first');
@@ -182,6 +182,25 @@ test('a page file being written comes out old or new, never half',async t=>{
   await writer;
   const range=await fetch(f.base+'/resources/pages/page.js',{headers:{range:'bytes=-3'}});assert.equal(range.status,206);assert.equal(await range.text(),'END');
   await writeFile(path.join(dir,'big.bin'),Buffer.alloc(9*1024*1024,7));const big=await fetch(f.base+'/resources/pages/big.bin');assert.equal((await big.arrayBuffer()).byteLength,9*1024*1024);
+});
+test('many large pictures at once stay out of memory, and one changed on the way is the old one, or never taken for complete',async t=>{
+  const f=await fixture(t),dir=path.join(f.root,'boards','pages'),size=7*1024*1024;await mkdir(dir,{recursive:true});
+  await applyOperation(f.config,{type:'updateWorkspace',patch:{resourceRoots:{pages:{path:'../pages'}}}});
+  await writeFile(path.join(dir,'photo.jpg'),Buffer.alloc(size,1));await new Promise(r=>setTimeout(r,100));
+  // Answers that nobody reads yet.
+  const ask=()=>new Promise((resolve,reject)=>http.get(f.base+'/resources/pages/photo.jpg',{agent:false},resolve).on('error',reject));
+  const read=answer=>new Promise(resolve=>{let length=0;answer.on('data',data=>{length+=data.length;});answer.on('end',()=>resolve({length,complete:answer.complete}));answer.on('error',()=>resolve({length,complete:false}));});
+  const before=process.memoryUsage().arrayBuffers,answers=[];
+  for(let i=0;i<40;i++)answers.push(await ask()); // One after the other: the first have room, the last has not.
+  await new Promise(r=>setTimeout(r,300));
+  const held=(process.memoryUsage().arrayBuffers-before)/1024/1024;assert.ok(held<140,`${Math.round(held)} MB held for 280 MB of pictures`);
+  const last=answers.at(-1);for(const result of await Promise.all(answers.slice(0,-1).map(read)))assert.deepEqual(result,{length:size,complete:true});
+  const late=await ask();await writeFile(path.join(dir,'photo.jpg'),Buffer.alloc(size,2)); // There is room for it again, all of the old one.
+  let old=true;late.on('data',data=>{old&&=data.every(byte=>byte===1);});assert.deepEqual(await read(late),{length:size,complete:true});assert.equal(old,true);
+  const cut=await read(last);assert.equal(cut.complete,false,'the one there was no room for');assert.ok(cut.length<size);
+  await new Promise(r=>setTimeout(r,100));
+  for(let i=0;i<30;i++)(await ask()).destroy(); // Given up half-way, they leave the room to others.
+  await new Promise(r=>setTimeout(r,100));const next=await ask();await writeFile(path.join(dir,'photo.jpg'),Buffer.alloc(size,3));assert.deepEqual(await read(next),{length:size,complete:true});
 });
 test('CLI initializes empty workspaces and operates through the same transaction model',async t=>{
   const f=await fixture(t);

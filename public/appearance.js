@@ -16,24 +16,12 @@ function choose(value) {
   preference = value;
   try { localStorage.setItem(KEY, preference); } catch {}
   apply();
-  // Home, the board's and an opened Tinka's Inspector each carry one; keep them in step.
-  document.querySelectorAll('.appearance-control select').forEach(other => { other.value = preference; });
+  // The board's and an opened Tinka's Inspector each carry one; keep them in step.
   document.querySelectorAll('[data-appearance-set]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.appearanceSet === preference)));
 }
-// Inspectors use Tinka's own segmented control (System / Light / Dark); Home's
-// masthead keeps the compact select ({control:'select'}).
-export function mountAppearance(host, { control = 'segmented' } = {}) {
+// The boards' Inspectors and the menu under Home's project name carry the same control.
+export function mountAppearance(host) {
   if (!host) return;
-  if (control === 'select') {
-    const label = document.createElement('label');
-    label.className = 'appearance-control';
-    label.innerHTML = `<span>Appearance</span><select aria-label="Appearance">${CHOICES.map(([value, name]) => `<option value="${value}">${name}</option>`).join('')}</select>`;
-    const select = label.querySelector('select');
-    select.value = preference;
-    select.addEventListener('change', () => choose(select.value));
-    host.append(label);
-    return;
-  }
   const wrap = document.createElement('div');
   wrap.className = 'appearance-control appearance-segmented';
   wrap.innerHTML = `<span class="appearance-label" aria-hidden="true">Appearance</span><div class="tk-seg" role="group" aria-label="Appearance">${CHOICES.map(([value, name]) => `<button type="button" data-appearance-set="${value}" aria-pressed="${value === preference}">${name}</button>`).join('')}</div>`;

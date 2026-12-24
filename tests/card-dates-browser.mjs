@@ -92,8 +92,8 @@ try{
   withDates=false;await open('twelve',false);assert.equal(await page.locator('.age-tag:visible').count(),0);assert.doesNotMatch(await card('Echo').locator('[data-open],.workspace-preview-launch').first().getAttribute('aria-label'),/changed/);
   // Home: last changed first, then newest created, then name; the words match the panel's.
   await page.goto(base+'/');await page.locator('.board-card').first().waitFor();const home=()=>page.locator('.board-card h2,.board-card h3').allTextContents().then(list=>list.map(t=>t.trim()).filter(t=>/^(Look-alikes|All alike|Zebra)/.test(t)).map(t=>t.replace(/\s*New$/,'')));
-  assert.deepEqual(await home(),['Look-alikes','Zebra','All alike']);assert.equal(await page.locator('[data-sort=updated]').getAttribute('aria-pressed'),'true');assert.deepEqual(await page.locator('.board-card .age-tag').allTextContents(),['Newest · Nov 22','Nov 1','Oct 20']);
-  await page.locator('[data-sort=created]').click();assert.deepEqual(await home(),['Zebra','All alike','Look-alikes']);await page.locator('[data-sort=az]').click();assert.deepEqual(await home(),['All alike','Look-alikes','Zebra']);await page.screenshot({path:path.join(evidence,'dates-home.png')});
+  assert.deepEqual(await home(),['Look-alikes','Zebra','All alike']);assert.equal(await page.locator('[data-sort=updated]').getAttribute('aria-pressed'),'true');assert.deepEqual(await page.locator('.board-card time').allTextContents(),['Nov 22','Nov 1','Oct 20']);const sort=async by=>{await page.locator('#sort-button').click();await page.locator(`[data-sort=${by}]`).click();};
+  await sort('created');assert.deepEqual(await home(),['Zebra','All alike','Look-alikes']);await sort('az');assert.deepEqual(await home(),['All alike','Look-alikes','Zebra']);await page.screenshot({path:path.join(evidence,'dates-home.png')});
   assert.equal(await page.locator('#home-find').count(),1);assert.equal(await page.locator('.board-card').filter({hasText:/Created |edited /}).count(),0);
   assert.deepEqual(writes,[],'looking, zooming and sorting write nothing');assert.deepEqual(errors,[]);
   console.log(JSON.stringify({passed:true,evidence}));

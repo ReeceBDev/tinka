@@ -94,6 +94,7 @@ Result: `{"revision","result":{"itemId","boardId","placementIds"},"link"}`.
 - Visual kinds default to 720 × 560. For a detailed design, declare its viewport
   and make the placement 28 wider and 54 taller to show it at full size; leave
   40–60 units between neighbours.
+- A live page has Tinka's rights. Ask before adding someone else's page.
 - Set your own `id`: a retry then fails with 409 instead of duplicating.
 - Up to 20 images or PDFs per call (copied to `imports/`, IDs assigned):
   `files.import {"workspaceId":"W","targetBoardId":"B","targetPosition":{"x":0,"y":0},"paths":["/abs/a.png"],"operationId":"import-1","expectedRevision":N}`;
@@ -228,7 +229,6 @@ Check it when comments come up and before finishing. With
 
 - A board nobody can read at Fit: more than about 100 words, text under 40, or a
   sticky for each remark.
-- A retried create with no `id` or `operationId` duplicates the item.
 - `item.create` without `boardId` puts the item on no board.
 - A misspelled path, temp file or missing root folder is accepted, then breaks.
 - Pointing an existing root ID at another folder moves every item under it.

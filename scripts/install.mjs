@@ -417,6 +417,7 @@ async function installArchiveLocked({ zipBytes, checksumText, zipName, installDi
   let movedNew = false;
   let newRunning = false;
   let unstarted = false;
+  let cleared = '';
   let service;
   const kept = () => `Tinka was not updated; Tinka ${displayVersion(installed.version)} is still in place.`;
   try {
@@ -442,8 +443,12 @@ async function installArchiveLocked({ zipBytes, checksumText, zipName, installDi
     if (unstarted && current) throw Object.assign(new Error(`${kept()} This sandbox does not allow the local server that checks an update. ${outside(thisCommand(), 'May I update Tinka?')}`), { outside: true });
     if (external) {
       const pidFile = `${external.configPath}.pid.json`;
+      const runtimeRecord = await readFile(pidFile, 'utf8').then(JSON.parse).catch(() => null);
+      // The new app judges a left-over record: the installed one may not know how, and would refuse to stop it.
+      if (runtimeRecord && processAlive(runtimeRecord.pid) && !await sandboxed()) {
+        cleared = await import(pathToFileURL(path.join(stage, 'lib/runtime.mjs')).href).then(mod => mod.setAsideRecord?.(runtimeRecord, external, 'update')).catch(() => '') || '';
+      }
       if (await exists(pidFile)) {
-        const runtimeRecord = await readFile(pidFile, 'utf8').then(JSON.parse).catch(() => null);
         if (runtimeRecord && Number.isSafeInteger(runtimeRecord.pid) && runtimeRecord.pid >= 1 && !processAlive(runtimeRecord.pid)) {
           await rm(pidFile, { force: true });
         } else {
@@ -471,7 +476,7 @@ async function installArchiveLocked({ zipBytes, checksumText, zipName, installDi
         } catch { /* Refresh warnings never fail a healthy app installation. */ }
       }
     }
-    return { version: manifest.version, installDir, backup, restarted: wasRunning, configPath: external?.configPath || null, ...(wasRunning ? { service } : {}), ...(unstarted ? { unstarted } : {}) };
+    return { version: manifest.version, installDir, backup, restarted: wasRunning, configPath: external?.configPath || null, ...(wasRunning ? { service } : {}), ...(unstarted ? { unstarted } : {}), ...(cleared ? { cleared } : {}) };
   } catch (error) {
     const failures = [error.message];
     if (movedNew) {
@@ -749,7 +754,7 @@ export async function main(args = process.argv.slice(2)) {
   const result = await installArchive({ ...source, installDir, configPath });
   let prepared = '';
   if (project) prepared = `\n${await runProjectInit(result.installDir, project, options)}`;
-  return `Installed Tinka ${displayVersion(result.version)} at ${result.installDir}.${result.backup ? ` Backup: ${result.backup}.` : ''}${result.restarted ? ` Managed service restarted on ${result.service.url}${result.service.portChange ? ` (old port ${result.service.portChange.from} was in use; new port ${result.service.portChange.to} saved; no other process was changed)` : ''}.` : ''}${prepared}${result.unstarted ? `\nTinka is installed but not running: this sandbox does not allow a local server. ${outside(appCommand(result.installDir, result.configPath))}` : ''}`;
+  return `${result.cleared || ''}Installed Tinka ${displayVersion(result.version)} at ${result.installDir}.${result.backup ? ` Backup: ${result.backup}.` : ''}${result.restarted ? ` Managed service restarted on ${result.service.url}${result.service.portChange ? ` (old port ${result.service.portChange.from} was in use; new port ${result.service.portChange.to} saved; no other process was changed)` : ''}.` : ''}${prepared}${result.unstarted ? `\nTinka is installed but not running: this sandbox does not allow a local server. ${outside(appCommand(result.installDir, result.configPath))}` : ''}`;
 }
 
 if (process.argv[1] && await realpath(path.resolve(process.argv[1])).catch(() => null) === fileURLToPath(import.meta.url)) {

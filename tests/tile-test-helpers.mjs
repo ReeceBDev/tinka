@@ -24,10 +24,14 @@ export async function exposedTileBodyPoint(card, preferred) {
   await card.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   const point=await card.evaluate((el,preferred)=>{
     const r=el.getBoundingClientRect(),v=document.getElementById('viewport').getBoundingClientRect();let checks=0;
+    // A small card is all preview. A person drags it by that, never by its edge, which resizes.
+    let onPreview=null;
     const usable=(x,y)=>{
       if(++checks>2048||x<=v.left+1||x>=v.right-1||y<=v.top+1||y>=v.bottom-1)return false;
       const hit=document.elementFromPoint(x,y);
-      return hit?.closest('.workspace-card')===el&&!hit.closest('button,a,input,textarea,select,label,[contenteditable],.workspace-tile-toolbar,.workspace-select-dot,.workspace-resize,[data-resize],[data-drag]');
+      if(hit?.closest('.workspace-card')!==el)return false;
+      if(!onPreview&&hit.closest('.workspace-preview-launch')&&!hit.closest('[data-resize-edge]'))onPreview={x,y};
+      return !hit.closest('button,a,input,textarea,select,label,[contenteditable],.workspace-tile-toolbar,.workspace-select-dot,.workspace-resize,[data-resize],[data-resize-edge],[data-drag]');
     };
     if(preferred&&usable(preferred.x,preferred.y))return preferred;
     const xs=[r.right-4,r.left+4,r.right-10,r.left+10,r.x+r.width/2],ys=[r.y+r.height/2,r.bottom-16,r.top+44,r.bottom-4,r.top+4];
@@ -35,8 +39,13 @@ export async function exposedTileBodyPoint(card, preferred) {
     for(let y=Math.max(r.top,v.top)+4;y<Math.min(r.bottom,v.bottom)-3&&checks<2048;y+=12)
       for(let x=Math.min(r.right,v.right)-4;x>Math.max(r.left,v.left)+3&&checks<2048;x-=12)
         if(usable(x,y))return {x,y};
-    return null;
+    return onPreview;
   },preferred);
   if(!point)throw Error('Drag fixture has no exposed, non-interactive card body target.');
   return point;
+}
+// The page wraps most changes in a guarded save. This gives the change itself.
+export function savedOperation(request) {
+  const body=request.postDataJSON();
+  return body?.type==='guarded'?{...body,...body.operation}:body;
 }

@@ -31,7 +31,7 @@ try{
  const before=await Promise.all([top,child,deep,other].map(b=>getBoardSnapshot(config,b.boardId)));
  server=await listen(config,{port:0});const base=`http://127.0.0.1:${server.address().port}`;browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_EXECUTABLE?{executablePath:process.env.CHROMIUM_EXECUTABLE}:{})});const page=await browser.newPage({viewport:{width:1440,height:960}});page.on('pageerror',error=>errors.push(error.message));
  const panel=page.locator('#project-navigator'),toggle=page.locator('#project-navigator-toggle'),query=page.locator('#navigator-query'),view=name=>page.locator(`[data-nav-view=${name}]`),filter=name=>page.locator(`[data-nav-filter=${name}]`);
- const writes=[];page.on('request',request=>{if(!['GET','HEAD'].includes(request.method()))writes.push(request.url());});
+ const writes=[];page.on('request',request=>{if(!['GET','HEAD'].includes(request.method())&&!request.url().endsWith('/pictures'))writes.push(request.url());});
  const state=()=>panel.evaluate(el=>el.dataset.state),focused=()=>page.evaluate(()=>document.activeElement?.id||document.activeElement?.closest('[data-placement]')?.dataset.placement||document.activeElement?.tagName);
  const go=async(id,suffix='')=>{await page.goto(`${base}/boards/${id}/${suffix}`);await page.locator('.workspace-card').first().waitFor();await page.mouse.move(900,600);};
  const icon=async(target=toggle)=>{const b=await target.boundingBox();return [b.x+b.width/2,b.y+b.height/2];};
@@ -127,7 +127,7 @@ try{
  // Back returns to the view the board was left in.
  await page.goBack();await page.locator('#board-title').filter({hasText:'Research'}).waitFor();await page.locator('.workspace-card').first().waitFor();await page.waitForTimeout(400);assert.equal(await place(),leftAt,'Back restores the view');
  // Recent: one row per board; picking it frames the whole run, focuses the newest and selects nothing.
- await go('project');await peek();await page.locator('.navigator-go[data-nav-board=slides]').first().click();await page.waitForFunction(()=>document.querySelectorAll('.navigator-revealed').length===3);
+ await go('project');await peek();await page.locator('.navigator-go[data-nav-board=slides]:not([data-nav-place])').first().click();await page.waitForFunction(()=>document.querySelectorAll('.navigator-revealed').length===3);
  const newest=(await getBoardSnapshot(config,'slides')).placements.find(p=>p.x===400).id;assert.equal(await focused(),newest);assert.equal(await page.locator('.workspace-card.selected').count(),0);
  for(const b of await page.locator('.navigator-revealed').evaluateAll(list=>list.map(el=>el.getBoundingClientRect().toJSON())))assert.ok(b.left>=0&&b.right<=1440&&b.top>=50&&b.bottom<=960,'the whole run is in view');
  // On the same board nothing loads again; text drawn on a board is found and shown.

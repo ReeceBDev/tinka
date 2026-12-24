@@ -1,7 +1,7 @@
 // The panel's rows and headings. Pure: data in, markup out.
 import {escape as esc} from './workspace.js';
 import {ageLabels, ageTip, ageName, holds} from './age-tags.js';
-import {toDate, calendarDaysBetween} from './relative-dates.js';
+import {toDate, calendarDaysBetween, exactDate} from './relative-dates.js';
 import {pictureHTML, pictureOf} from './navigator-pictures.js';
 
 export const svg = body => `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${body}</svg>`;
@@ -75,20 +75,33 @@ function plainRow(row, label, {boardId, terms = [], listing = false, lit}) {
 }
 /** Newest rows open under a day or month heading; everything older folds to one line per
  *  section, so 40 and 300 boards read alike. A handful of rows needs no headings. */
-export function timed(rows, {budget, unfolded, row, now = new Date()}) {
+export function timed(rows, {budget, unfolded, row, now = new Date(), lead = null}) {
   const labels = ageLabels(rows.map(entry => entry.changed?.at), now), groups = [];
   rows.forEach((entry, i) => { const name = section(entry.changed?.at, now); if (groups.at(-1)?.name !== name) groups.push({name, rows:[]}); groups.at(-1).rows.push([entry, labels[i]]); });
   const plain = rows.length <= PLAIN; let left = budget;
   const foldLine = (name, text, count = '') => `<button type="button" class="navigator-fold" data-nav-row data-nav-unfold="${esc(name)}">${esc(text)}<i>${count}</i>${svg(ICON.right)}</button>`;
-  return groups.map(group => {
+  const head = name => `<h3 class="navigator-heading-line">${esc(name)}</h3>`, say = lead || (name => name);
+  return (plain && lead ? head(lead()) : '') + groups.map((group, i) => {
     const opened = unfolded.has(group.name), shown = opened ? group.rows.length : Math.min(left, group.rows.length), rest = group.rows.length - shown;
     if (!opened) left -= shown;
     if (!shown) return foldLine(group.name, group.name, group.rows.length);
-    return `${plain ? '' : `<h3 class="navigator-heading-line">${esc(group.name)}</h3>`}${group.rows.slice(0, shown).map(([entry, label]) => row(entry, label)).join('')}${rest ? foldLine(group.name, `${rest} more in ${group.name}`) : ''}`;
+    return `${plain ? '' : head(i ? group.name : say(group.name))}${group.rows.slice(0, shown).map(([entry, label]) => row(entry, label)).join('')}${rest ? foldLine(group.name, `${rest} more in ${group.name}`) : ''}`;
   }).join('');
 }
-export const recentMarkup = (entries, {boardId, open, unfolded}) => entries.length
-  ? timed(entries, {budget:14, unfolded, row:(entry, label) => recentRow(entry, label, {boardId, open:open.has(entry.board.id)})})
+// Under your own rows, the first heading says what the rest is about.
+const changed = name => !name ? 'Changed lately' : /^(Today|Yesterday)$/.test(name) ? `Changed ${name.toLowerCase()}` : name === 'No date' ? name : `Changed in ${name === 'Past week' ? 'the past week' : name}`;
+const seen = at => { const [label] = ageLabels([at]); return label ? `<time class="navigator-when" title="${esc(exactDate(at))}">${esc(label.main)}${label.sub ? `<small>${esc(label.sub)}</small>` : ''}</time>` : '<span></span>'; };
+/** The boards you were on last. The first is one key away: Enter in the empty search field. */
+export const placesMarkup = places => places.length ? `<h3 class="navigator-heading-line">Where you were</h3>${places.map((place, i) => {
+  const text = [place.place ? `At ${place.place}` : '', place.fresh.length ? `${place.fresh.length} new since` : ''].filter(Boolean).join(' · ');
+  return `<article class="navigator-row" data-nav-key="place-${esc(place.id)}">${pictureHTML(place.preview, {title:place.title, board:true})}<div class="navigator-text"><a class="navigator-go is-place" href="${esc(boardURL(place.id))}" data-nav-row data-nav-place data-nav-board="${esc(place.id)}">${esc(place.title)}</a>${line(text, [], true)}${i ? '' : '<kbd class="tk-kbd navigator-enter" aria-hidden="true">↵</kbd>'}</div>${seen(new Date(place.at))}</article>`;
+}).join('')}<button type="button" class="navigator-fold" data-nav-row data-nav-opened>Everything you opened<i></i>${svg(ICON.right)}</button>` : '';
+/** Everything you opened, by day. */
+export const openedMarkup = (entries, {unfolded}) => entries.length
+  ? timed(entries, {budget:40, unfolded, row:entry => `<article class="navigator-row" data-nav-key="opened-${esc(entry.board)}-${esc(entry.key)}">${pictureHTML(entry.preview, {title:entry.item.title})}<div class="navigator-text"><a class="navigator-go" href="${esc(entry.url)}" data-nav-row>${esc(entry.item.title)}</a>${line(`on ${entry.from.title}`, [], true)}</div>${seen(new Date(entry.at))}</article>`})
+  : '<div class="navigator-none"><p>What you open on a board is listed here.</p></div>';
+export const recentMarkup = (entries, {boardId, open, unfolded, places = []}) => entries.length
+  ? placesMarkup(places) + timed(entries, {budget:14, unfolded, lead:places.length ? changed : null, row:(entry, label) => recentRow(entry, label, {boardId, open:open.has(entry.board.id)})})
   : '<div class="navigator-none"><p>No boards yet.</p></div>';
 export const hereMarkup = (rows, {boardId, unfolded, lit}) => rows.length
   ? timed(rows, {budget:40, unfolded, row:(entry, label) => plainRow(entry, label, {boardId, lit, listing:true})})

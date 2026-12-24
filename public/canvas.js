@@ -24,6 +24,8 @@ import {readerFocus} from './reader-focus.js';
 import {closeLayer, nativeLayer} from './page-layers.js';
 import {voteTotals} from './feedback.js';
 import {fileVersion, fileVersions, modifiedTime, nearbyFileVersions} from './version-stack.js';
+import {BoardPlace} from './board-place.js';
+import {renameField, boardRenamer} from './rename-board.js';
 
 const $ = id => document.getElementById(id);
 mountAppearance($('board-info'));
@@ -48,7 +50,9 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&a
 let board = null;
 let graph = null;
 let projectNavigator = null;
-function saveNavigatorView(){try{sessionStorage.setItem(viewKey,JSON.stringify({zoom,x:view.x,y:view.y,resting,round:rounds[currentRound]?.id}));}catch{}}
+// Where this person was on the board (board-place.js); null in an overview picture.
+let place = null;
+function saveNavigatorView(){place?.save(true);}
 let appTitle = 'Tinka';
 let appConfig;
 let rounds = [];
@@ -145,7 +149,7 @@ async function fetchBoard() {
   if (!response.ok) throw new Error(`Board metadata unavailable (${response.status})`);
   const data = await response.json();
   if (data.schemaVersion === 2) {
-    if (!graph) graph = new WorkspaceBoard(appConfig, data, { concepts:()=>all, active:()=>active, zoom:()=>zoom, shiftOrigin:(dx,dy)=>{if(dx||dy){view.x-=dx*zoom;view.y-=dy*zoom;resting=false;shiftSavedViews(dx,dy);}}, shiftViewport:(dx,dy)=>{if(dx||dy)moveView(view.x+dx,view.y+dy);}, holdView:()=>{resting=false;}, revealPlacements:revealPlacements, frame:placements=>{const to=fitSelectionView(placements,fitArea(),1);if(to){zoom=to.zoom;moveView(to.x,to.y);}}, revealTarget:placement=>{const fit=Math.min((viewport.clientWidth-80)/placement.width,(viewport.clientHeight-80)/placement.height,1);changeZoom(fit);const rect=world.getBoundingClientRect(),region=viewport.getBoundingClientRect();moveView(view.x+region.left+viewport.clientWidth/2-(rect.left+(placement.x+graph.origin.x+placement.width/2)*zoom),view.y+region.top+viewport.clientHeight/2-(rect.top+(placement.y+graph.origin.y+placement.height/2)*zoom));}, preview:(c,version)=>previewHref(c,version,'paper',100,versionStamp(version,liveSnapshot?.items?.[c.graphItem.id])), layout:()=>{ if(resting)rest();else applyView(); contentChanged(); }, mode:mode=>{ if(mode==='canvas'){zoom=1;settleCushion();}else{viewport.scrollLeft=0;viewport.scrollTop=0;} requestAnimationFrame(syncMapAvailability); }, fit:(kind,area)=>runFit(kind==='smart'?smartFitTarget():kind,area), toggleMap:()=>setMapOpen(!boardMap.visible,{remember:true}), reloadReader:()=>loadRevision(), saveStatus:setSaveStatus, openOwner:()=>{const c=graph.ownerConcept();if(c)openReader(c.key);}, closeReader:()=>closeReader(), flushNotes:flushNoteEdits, liveReady:()=>{void drainLiveUpdates().catch(()=>{});}, data:acceptGraphData, editNote:(key,anchor)=>openTileNote(key,anchor), readerChanged:()=>{if(active&&dialog.open)renderReaderChrome();}, viewOnly:overview });
+    if (!graph) graph = new WorkspaceBoard(appConfig, data, { concepts:()=>all, active:()=>active, zoom:()=>zoom, shiftOrigin:(dx,dy)=>{if(dx||dy){view.x-=dx*zoom;view.y-=dy*zoom;resting=false;shiftSavedViews(dx,dy);}}, shiftViewport:(dx,dy)=>{if(dx||dy)moveView(view.x+dx,view.y+dy);}, holdView:()=>{resting=false;}, revealPlacements:revealPlacements, frame:placements=>{const to=fitSelectionView(placements,fitArea(),1);if(to){zoom=to.zoom;moveView(to.x,to.y);}}, revealTarget:placement=>{const fit=Math.min((viewport.clientWidth-80)/placement.width,(viewport.clientHeight-80)/placement.height,1);changeZoom(fit);const rect=world.getBoundingClientRect(),region=viewport.getBoundingClientRect();moveView(view.x+region.left+viewport.clientWidth/2-(rect.left+(placement.x+graph.origin.x+placement.width/2)*zoom),view.y+region.top+viewport.clientHeight/2-(rect.top+(placement.y+graph.origin.y+placement.height/2)*zoom));}, preview:(c,version)=>previewHref(c,version,'paper',100,versionStamp(version,liveSnapshot?.items?.[c.graphItem.id])), layout:()=>{ if(resting)rest();else applyView(); contentChanged(); }, mode:mode=>{ if(mode==='canvas'){zoom=1;settleCushion();}else{viewport.scrollLeft=0;viewport.scrollTop=0;} requestAnimationFrame(syncMapAvailability); }, fit:(kind,area)=>runFit(kind==='smart'?smartFitTarget():kind,area), toggleMap:()=>setMapOpen(!boardMap.visible,{remember:true}), reloadReader:()=>loadRevision(), saveStatus:setSaveStatus, openOwner:()=>{const c=graph.ownerConcept();if(c)openReader(c.key);}, closeReader:()=>closeReader(), flushNotes:flushNoteEdits, liveReady:()=>{noteWrites();void drainLiveUpdates().catch(()=>{});}, data:acceptGraphData, editNote:(key,anchor)=>openTileNote(key,anchor), readerChanged:()=>{if(active&&dialog.open)renderReaderChrome();}, viewOnly:overview });
     if (overview) graph.mode = 'canvas';
     // Known pictures first, so a large board does not start every page just to stop it again.
     else if (graph.mode === 'canvas' && !board) await Promise.race([graph.drawnCards.first(data), new Promise(resolve => setTimeout(resolve, 1500))]);
@@ -167,7 +171,7 @@ async function loadAppTitle() {
   appTitle = `Tinka / ${config.projectLabel}`;
   const prefix = `tinka/${config.workspaceId}/${boardId}`;
   notesKey = `${prefix}/notes`;
-  viewKey = `${prefix}/view`;
+  viewKey = `${prefix}/view`; // Written by earlier versions, for one reload; still read once.
   loadCanvasPattern();
   $('project-label').textContent = 'Home';
   $('reader-project').textContent = 'Home';
@@ -182,15 +186,26 @@ function updateMetadata() {
   const boardNumber = String(owner?.number ?? owner?.legacy?.number ?? '').trim().slice(0, 8);
   const boardLabel = boardNumber ? `${boardNumber} · ${title}` : title;
   document.title = active && dialog.open ? `${appTitle} / ${boardLabel} / ${activeNumber ? `${activeNumber} · ` : ''}${descriptor(active, currentVariant()).name}` : `${appTitle} / ${boardLabel}`;
-  $('board-title').textContent = title;
+  // Someone typing a new name keeps their field.
+  if (!$('board-title').querySelector('.rename-field')) $('board-title').textContent = title;
   $('board-number').textContent = boardNumber;
   $('board-number').hidden = !boardNumber;
-  $('board-title').title = title;
+  $('board-title').title = graph ? `${title} · click to rename` : title;
+  if (graph) $('board-title').tabIndex = 0;
   if (active) renderReaderChrome();
   $('board-description').textContent = board.description || 'Working experiments and the questions they invite.';
   $('experiment-count').textContent = `${all.length} ${all.length === 1 ? 'experiment' : 'experiments'}`;
   $('round-count').textContent = `${rounds.length} ${rounds.length === 1 ? 'exploration' : 'explorations'}`;
 }
+
+function renameHere() {
+  const current = graph?.snapshot, heading = $('board-title');
+  if (!current || heading.querySelector('input')) return;
+  const owner = current.items[current.ownerItemId], refresh = () => graph.refresh({saveReview:false});
+  renameField(heading, current.title, {...boardRenamer(graph.client, {board:current, owner, refresh}), done:() => { updateMetadata(); if (document.activeElement === document.body) heading.focus({preventScroll:true}); }});
+}
+$('board-title').addEventListener('click', renameHere);
+$('board-title').addEventListener('keydown', event => { if (event.key === 'Enter' && event.target === event.currentTarget) { event.preventDefault(); event.stopPropagation(); renameHere(); } });
 
 function buildCanvas() {
   if (graph) { graph.build(all); wireReaderReview(); updateMetadata(); renderNav(); applyNotes(); if (!landed) { landed = true; requestAnimationFrame(landFromChild); } return; }
@@ -973,7 +988,7 @@ async function leaveReaderTo(url) {
   location.href = url;
 }
 
-function openReader(key, revision = null, { history: mode = 'push', focus = 'tinka' } = {}) {
+function openReader(key, revision = null, { history: mode = 'push', focus = 'tinka', again = false } = {}) {
   const concept = all.find(item => item.key === key) || graph?.ownerConcept(key) || graph?.aliasConcept(key);
   if (!concept) return false;
   if(graph){revisions[concept.key]=graph.revisionsFor(concept.graphItem);notes[concept.key]={...(concept.graphItem.review||{}),...(graph.pendingReview.get(concept.graphItem.id)||{})};key=concept.key;}
@@ -989,7 +1004,8 @@ function openReader(key, revision = null, { history: mode = 'push', focus = 'tin
   active = concept;
   activeVariantId = variantId;
   if (graph && concept.placement) setStepCursor(concept.placement.id, { viewed: true });
-  rememberOpenedTinka(concept.key);
+  if (!again) rememberOpenedTinka(concept.key); // Coming back to it is not opening it.
+  place?.did();
   if (opening) {
     setTheme(active.tone === 'night' ? 'night' : 'paper', false);
     setType(100, false);
@@ -1033,6 +1049,7 @@ function closeReader({ history: mode = 'push' } = {}) {
   readerResource.reset();
   replaceFrame($('active-reader'), 'about:blank');
   active = null;
+  place?.used();
   commitHistory({ view: 'board', round: rounds[currentRound]?.id || null }, mode);
   if (board) updateMetadata();
   viewport.focus({ preventScroll: true });
@@ -1660,6 +1677,7 @@ function decorateBuildCards() {
   });
 }
 
+function showItemCount() { $('live-status').textContent=`Live · ${all.length} ${all.length===1?'item':'items'}`; }
 function applyBoardSnapshotNow(snapshot) {
   if (graph) {
     graph.updateCovers(snapshot.boardCovers);
@@ -1702,7 +1720,7 @@ function applyBoardSnapshotNow(snapshot) {
       if (!activeRevision) activeRevision = stamp;
       $('reader-update').hidden = !stamp || activeRevision === stamp;
     }
-    $('live-status').textContent=`Live · ${all.length} ${all.length===1?'item':'items'}`; if(active)updateReaderNavigation(); return;
+    showItemCount(); if(active)updateReaderNavigation(); return;
   }
   liveSnapshot = snapshot;
   const labels = { building: 'Building', reserved: 'Reserved', review: 'Ready to review', ready: 'Ready' };
@@ -1747,6 +1765,8 @@ function applyBoardSnapshotNow(snapshot) {
 function acceptGraphData(fresh) {
   const activeKey = active?.key, wasFile = fileVersion(active?.graphItem, activeVariantId);
   board=fresh;rounds=fresh.rounds;revisions=fresh.revisions||{};notes=fresh.graphNotes||{};readRound();currentRound=Math.min(currentRound,Math.max(0,rounds.length-1));buildCanvas();
+  // The live message may have come first, and then counted the old list.
+  if($('live-status').textContent.startsWith('Live ·'))showItemCount();
   if (activeKey) {
     active = all.find(c => c.key === activeKey) || graph.ownerConcept(activeKey) || graph.aliasConcept(activeKey) || active;
     revisions[active.key] = graph.revisionsFor(active.graphItem);
@@ -1813,7 +1833,7 @@ async function refreshManifestNow() {
 async function reloadCanvas() {
   clearTimeout(saveTimer);
   clearTimeout(shellReloadTimer);
-  try { sessionStorage.setItem(viewKey, JSON.stringify({ zoom, x: view.x, y: view.y, resting, round: rounds[currentRound]?.id })); } catch {}
+  saveNavigatorView();
   if (graph) { clearTimeout(saveTimer); await graph.saveReview(active&&!all.includes(active)?[...all,active]:all,notes); }
   if (saveSequence && !graph) {
     try { await saveQueue; await swapFetch(`${boardApi}/notes`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Tinka-Workspace': workspaceId }, body: JSON.stringify(notes) }, { workspaceId }); } catch {}
@@ -2165,6 +2185,7 @@ function syncMapAvailability() {
 // Until a choice is made, the automatic rule is checked again when content changes
 // (never while panning or zooming).
 function contentChanged() {
+  place?.updated();
   readSelection();
   syncFitControls();
   boardMap?.invalidate();
@@ -2568,6 +2589,54 @@ $('live-refresh').onclick = reloadCanvas;
 $('reader-update').onclick = () => loadRevision({ focus: true });
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 
+// ---- Your place on the board: kept while you use it, back when you return (board-place.js). ----
+let writing = false;
+// Every save made here is this person's own doing, so nothing they add is ever new to them.
+function noteWrites() { const now = !!graph?.client.pendingWrites; if (writing && !now) place?.did(); writing = now; }
+function startPlace() {
+  const firstZoom = zoom;
+  const shown = placement => graph.whiteboard?.renderedPlacement(placement) || placement;
+  place = new BoardPlace(workspaceId, boardId, {
+    size: () => ({ width: viewport.clientWidth, height: viewport.clientHeight }),
+    origin: () => graph?.origin || { x: 0, y: 0 },
+    things: () => !graph ? [] : [...all.map(concept => shown(concept.placement)),
+      ...(graph.snapshot.decorations || []).map(d => ({ ...decorationBounds(d, graph.snapshot, graph.whiteboard?.effectiveOverrides()), id: d.id, drawn: true }))],
+    view: () => graph?.mode === 'grid' ? null : { x: view.x, y: view.y, zoom, rest: resting },
+    grid: () => {
+      const top = viewport.getBoundingClientRect().top;
+      const card = [...world.querySelectorAll('.workspace-card[data-placement]')].find(el => el.getBoundingClientRect().bottom > top);
+      return { top: viewport.scrollTop, ...(card ? { id: card.dataset.placement, dy: Math.round(card.getBoundingClientRect().top - top) } : {}) };
+    },
+    open: () => dialog.open && active ? { key: active.key, ...(activeVariantId && activeVariantId !== 'original' ? { revision: activeVariantId } : {}) } : null,
+    board: () => graph?.snapshot,
+    go: (to, rested, glide) => {
+      if (glide) { flyTo(clampZoom(to.zoom), to.x, to.y); return; }
+      stopGlide();
+      zoom = clampZoom(to.zoom);
+      const start = restingView();
+      resting = rested && Math.abs(start.x - to.x) < 2 && Math.abs(start.y - to.y) < 2;
+      Object.assign(view, { x: to.x, y: to.y });
+      applyView();
+      trackRound();
+    },
+    goGrid: grid => {
+      const card = grid.id && world.querySelector(`.workspace-card[data-placement="${CSS.escape(grid.id)}"]`);
+      viewport.scrollTop = card ? viewport.scrollTop + card.getBoundingClientRect().top - viewport.getBoundingClientRect().top - grid.dy : grid.top;
+    },
+    start: () => { if (graph?.mode === 'grid') { viewport.scrollTo({ top: 0, left: 0 }); return; } currentRound = Math.max(0, rounds.length - 1); renderNav(); zoom = firstZoom; rest(); },
+    openTinka: open => {
+      const concept = all.find(entry => entry.key === open.key);
+      if (!concept || concept.graphItem?.childBoardId && !concept.graphItem.content) return;
+      openReader(open.key, open.revision || null, { history: 'replace', again: true });
+    },
+    reveal: ids => graph.revealRun(ids),
+  }, { line: $('place-line'), viewport });
+}
+// Coming up from a board inside this one: the return lands on its tile (landFromChild).
+function landingOnTile() {
+  try { const entry = JSON.parse(sessionStorage.getItem(RETURN_KEY()) || 'null'); return entry?.parentBoardId === boardId && Date.now() - entry.at <= 6 * 60 * 60 * 1000; } catch { return false; }
+}
+
 // The interactive board: route the hash, restore the view, follow live changes.
 async function openBoardView() {
   const requested = parseHash();
@@ -2598,12 +2667,16 @@ async function openBoardView() {
       else { resting = false; Object.assign(view, { x: saved.x, y: saved.y }); applyView(); }
     }
   } catch {}
-  syncMapAvailability();
   const revealId=new URLSearchParams(location.search).get('reveal');
   const arrival=projectNavigator?.arrival();
+  // An address that names one thing wins over your place, which is kept until you have read here.
+  startPlace();
+  place.restore({link:requested.view==='experiment'||/^#comments\//.test(location.hash)||!!revealId||!!arrival,landing:landingOnTile()});
+  syncMapAvailability();
   if(arrival?.drawing&&graph)await graph.revealDrawing(arrival.drawing);
   else if(arrival?.ids?.length>1&&graph)await graph.revealRun(arrival.ids);
   else if(revealId&&graph)await graph.revealPlacement(revealId);
+  place.settled([requested.key?.replace(/^items\//,''),revealId,...(arrival?.ids||[]),arrival?.drawing].filter(Boolean));
   if (!dialog.open && document.activeElement === document.body) viewport.focus({ preventScroll: true });
   $('live-status').classList.add('live-indicator');
   watchBoard(boardId, {

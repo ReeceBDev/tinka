@@ -46,7 +46,9 @@ try{
   board=(await applyOperation(config,{type:'createBoard',title:'Undo'})).result;
   page=await (await browser.newContext({viewport:{width:1280,height:900},reducedMotion:'reduce'})).newPage();errors=[];
   page.setDefaultTimeout(15000);page.on('pageerror',e=>errors.push(e.message));
-  await page.goto(`${url}/boards/${board.boardId}/`);await page.waitForSelector('#viewport');await page.waitForTimeout(600);
+  await page.goto(`${url}/boards/${board.boardId}/`);await page.waitForSelector('#viewport');
+  // D does nothing until the board is loaded and says so.
+  await page.locator('#live-status').getByText(/^Live · /).waitFor();
 
   for(const [marker,selector,label] of [['- ','ul:not(.checklist) > li','bullet'],['1. ','ol > li','numbered'],['[] ','ul.checklist > li','checklist']])
     await run(`typing "${marker}" makes a ${label} list; undo brings back the typed marker, redo the list`,async()=>{

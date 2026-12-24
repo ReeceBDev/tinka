@@ -10,7 +10,8 @@ const SAFE_URL = /^(?:https?:|mailto:|#|\/|\.{0,2}\/|[^:]*$)/i;
 export const safeUrl = value => { const url = String(value || "").trim(); return url && SAFE_URL.test(url) && !/^\s*(?:javascript|data|vbscript):/i.test(url) ? url : ""; };
 
 // ---------- Markdown -> DOM ----------
-const TOKEN = /(!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)\)|`([^`]+)`|\*\*(.+?)\*\*|~~(.+?)~~|\*([^*\s][^*]*?)\*|_([^_\s][^_]*?)_)/;
+// An `_` begins or ends emphasis only at the edge of a word: names, web addresses and file names keep theirs.
+const TOKEN = /(!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)\)|`([^`]+)`|\*\*(.+?)\*\*|~~(.+?)~~|\*([^*\s][^*]*?)\*|(?<=^|[\s([{"'“‘«*~—–])_(?![\s_])((?:[^_]|(?<=[\p{L}\p{N}])_(?=[\p{L}\p{N}]))+?)(?<!\s)_(?=$|[\s)\]}"'”’»*~—–]|[.,;:!?](?![\p{L}\p{N}_])))/u;
 export function appendInline(doc, parent, text) {
   let rest = String(text);
   while (rest) {
@@ -48,7 +49,12 @@ function rawBlock(doc, text) {
 
 /** Append editor blocks for `markdown` to `root`. Top-level blocks remember their exact source
  *  (root.__mdSource, data-md-i) so serializeDocument can keep unedited blocks byte-for-byte. */
-export function markdownToDom(doc, root, markdown) { return parseBlocks(doc, root, String(markdown).replace(/\r\n?/g, "\n"), true); }
+export function markdownToDom(doc, root, markdown) {
+  parseBlocks(doc, root, String(markdown).replace(/\r\n?/g, "\n"), true);
+  // While this is what it serializes to, nobody changed anything: the text is `markdown`, line ends included.
+  root.__mdSource.unchanged = {out:serializeDocument(root), text:String(markdown)};
+  return root;
+}
 function parseBlocks(doc, root, text, track) {
   const lines = text.split("\n"), spans = [];
   const add = (el, start, end) => { root.appendChild(el); if (track) spans.push({el, start, end}); };
@@ -199,6 +205,10 @@ export function domToMarkdown(root) {
 export function serializeDocument(root) {
   const source = root.__mdSource;
   if (!source) return domToMarkdown(root);
+  const out = serializeBlocks(root, source);
+  return out === source.unchanged?.out ? source.unchanged.text : out;
+}
+function serializeBlocks(root, source) {
   const list = parts(root).map(({node, text}) => {
     const i = node?.getAttribute?.("data-md-i"), block = i != null ? source.blocks[+i] : null;
     // An edited block keeps its slot, so the original spacing around it survives too.

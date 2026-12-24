@@ -87,11 +87,12 @@ export function startDocumentEditor(options) {
     for (const img of page.querySelectorAll("img[data-src]")) { const src = safeUrl(img.dataset.src); if (src) img.src = new URL(src, new URL(asset, location.href)).href; }
     if (!page.firstChild) page.append(Object.assign(document.createElement("p"), {innerHTML:"<br>"}));
   }
-  const current = () => sourceMode ? raw.value : serializeDocument(page);
+  // A text field has "\n" for every line end: unchanged words are not a change.
+  const current = () => !sourceMode ? serializeDocument(page) : raw.value === saved.replace(/\r\n?/g, "\n") ? saved : raw.value;
   function setSource(on) {
     if (on === sourceMode) return;
     if (on) { raw.value = serializeDocument(page); page.replaceWith(raw); sourceMode = true; raw.focus(); }
-    else { build(raw.value); raw.replaceWith(page); sourceMode = false; resetHistory(); page.focus(); }
+    else { build(current()); raw.replaceWith(page); sourceMode = false; resetHistory(); page.focus(); }
   }
   build(text);
   (article || content.firstChild) ? (article || content.firstChild).replaceWith(page) : content.append(page);

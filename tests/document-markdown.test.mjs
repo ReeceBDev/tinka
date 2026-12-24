@@ -109,3 +109,25 @@ test('only edited blocks are re-serialized; neighbours keep their exact source',
   const root4=markdownToDom(doc,el('div'),'Some _x_ here\n');
   assert.equal(serializeDocument(root4),'Some _x_ here\n');
 });
+
+// The text after `word` on the page became `to`, as typing does it.
+const typed=(md,word,to)=>{const root=markdownToDom(doc,el('div'),md),walk=n=>n.nodeType===3?[n]:n.childNodes.flatMap(walk),at=walk(root).find(t=>t.nodeValue.includes(word));at.nodeValue=at.nodeValue.replace(word,to);return serializeDocument(root);};
+test('an edited paragraph keeps the _ in names, web addresses, file names and formulas',()=>{
+  for(const name of ['snake_case_name','MAX_FILE_SIZE','__init__.py','_private_name','_draft_.md','https://a.b/c_d_e_f','https://a.b/_x_/y?_z_=2&a_b=c_d','me_too@a_b.c','$x_1$ and $y_2$','[snake_case_name](https://a.b/c_d_e)','C:\\_new_\\a_b_c','snake_🐍_case','a__b__c'])
+    assert.equal(typed(`Say ${name} here, word.\n`,'word','words'),`Say ${name} here, words.\n`);
+  assert.equal(typed('Say word here.\n','word','a_b_c'),'Say a_b_c here.\n');
+  assert.equal(roundTrip('Say a_b_c here.'),'Say a_b_c here.\n');
+});
+test('one emphasis never runs on into the next',()=>{
+  for(const [md,out] of [['_so_/_and_'],['_so_… and _so_','_so_… and *so*'],['_draft_.md and _so_','_draft_.md and *so*']])
+    assert.equal(typed(`${md}, word.\n`,'word','words'),`${out??md}, words.\n`);
+});
+test('_ at the edges of words is still emphasis',()=>{
+  const ems=md=>{const out=[],walk=n=>{if(n.nodeName==='EM')out.push(n.textContent);n.childNodes.forEach(walk);};walk(markdownToDom(doc,el('div'),md));return out;};
+  assert.deepEqual(ems('_so_ (_and_) **_this_** _two words_, _snake_case too_. "_q_" x_no_y'),['so','and','this','two words','snake_case too','q']);
+});
+test('an opened document that nobody changed stays the same text, line ends included',()=>{
+  for(const md of ['a_b_c\r\n\r\n* _x_\r\ny  z\r\n','a\r\nb\nc\rd','# \n\ntext','>\n\ntext','- \n','\n\n'])assert.equal(serializeDocument(markdownToDom(doc,el('div'),md)),md,JSON.stringify(md));
+  const root=markdownToDom(doc,el('div'),'a\r\n\r\nb'),text=root.childNodes[0].childNodes[0];
+  text.nodeValue='c';assert.equal(serializeDocument(root),'c\n\nb');text.nodeValue='a';assert.equal(serializeDocument(root),'a\r\n\r\nb','and again after undo');
+});

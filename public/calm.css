@@ -87,6 +87,18 @@ html[data-appearance="dark"] #viewport[style*="--board-pattern-dark:"] {
 }
 #viewport[data-canvas-pattern="plain"], body[data-board-layout="grid"] #viewport[data-canvas-pattern] { background-image: none; }
 
+/* One line on coming back: when you were here, what is new, the way to the start. */
+.place-line {
+  position: fixed; z-index: 34; top: calc(var(--chrome-h) + 12px); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 4px;
+  max-width: calc(100vw - 16px); box-sizing: border-box; height: 40px; padding: 0 6px; border-radius: var(--r-lg);
+  background: var(--surface-2); box-shadow: var(--e3); color: var(--ink-2); font: 500 var(--t-sm)/1 var(--font-ui); white-space: nowrap;
+}
+.place-line[hidden] { display: none; }
+.place-line .place-when { padding: 0 8px 0 10px; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 560px) { .place-line .place-when > span { display: none; } }
+.place-line .tk-btn { flex: none; color: var(--ink); font-weight: 600; }
+.place-line [data-place="fresh"] { background: var(--accent-soft); color: var(--accent-text); }
+
 /* The old full-width footer becomes two floating islands. */
 body .canvas-footer {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; min-height: 0; padding: 0 12px 12px;
@@ -245,8 +257,6 @@ body .workspace-add-menu button > span { width: 18px; color: var(--ink-3); text-
 #world .workspace-card.selected, #world .workspace-card.inspected { outline: 2px solid var(--board-ring,var(--accent-ring)); outline-offset: 2px; }
 #world .workspace-card.inspected:not(.selected) { outline-style: dashed; }
 #world .workspace-card.workspace-dragging, #world .workspace-card[data-dragging] { box-shadow: var(--e3); }
-/* A card in flight rides above all content; the drop decides its place in the order. */
-#world .workspace-card.workspace-dragging { z-index: 100002 !important; }
 #world .workspace-card-preview { background-color: var(--surface-sunken); }
 #world .workspace-compact .workspace-card-preview { border-top: 0; }
 #world .workspace-panel { border-radius: var(--r-lg); }

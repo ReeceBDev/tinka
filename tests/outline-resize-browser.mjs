@@ -39,14 +39,17 @@ try{
     assert.deepEqual(await geometry(),expected);
   };
   await shape.locator('.deco-body').click();
-  await toolbar.getByRole('button',{name:'Connect',exact:true}).waitFor();
+  await toolbar.getByRole('button',{name:'Shape options',exact:true}).waitFor();
   assert.equal(await shape.locator('[data-decoration-resize]').count(),8);
   assert.equal(await shape.locator('button[data-decoration-resize]').count(),0);
-  assert.equal(await page.locator('.whiteboard-port').count(),0);
+  // Its four connection points sit outside the outline, clear of the resize edges.
+  assert.equal(await page.locator('.whiteboard-port').count(),4);
   assert.equal(await toolbar.locator('button').count(),3);
   assert.equal(await shape.locator('.deco-body').innerText(),'2');
 
   const drag=async(direction,dx,dy,shift=false)=>{
+    // The board takes the next gesture once the last save is done (Paste comes back).
+    await page.waitForFunction(()=>document.getElementById('workspace-paste')?.disabled===false);
     const edge=shape.locator(`[data-decoration-resize=${direction}]`),rect=await edge.boundingBox();
     const zoom=await page.locator('#viewport').evaluate(el=>Number(el.style.getPropertyValue('--canvas-zoom')));
     await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2);
@@ -65,7 +68,7 @@ try{
     await page.keyboard.press('Control+z');await waitGeometry(expected);
   }
 
-  await toolbar.getByRole('button',{name:'Connect',exact:true}).click();
+  await toolbar.getByRole('button',{name:'Shape options',exact:true}).click();
   const port=page.locator('.whiteboard-port[data-port-side=top]');
   await port.waitFor();
   const boundsAtZoom=()=>port.evaluate(el=>{

@@ -205,9 +205,14 @@ test("moving or resizing text, shapes and arrows records a receipt that undoes a
   assert.ok(dragged.history);
   await f.op("restoreMovement",{history:dragged.history});
   assert.deepEqual(find(await board(),arrow),find(beforeArrow,arrow));
-  // A later change to the moved decoration rejects the stale receipt without changing anything.
+  // A later change to another field stays, and the move still comes back.
   const again = await f.op("updateDecoration",{boardId,decorationId:title,patch:{x:40}});
   await f.op("updateDecoration",{boardId,decorationId:title,patch:{color:"#8b6fb0"}});
+  const uncolored = await f.op("restoreMovement",{history:again.history});
+  assert.deepEqual([find(await board(),title).x,find(await board(),title).color],[-1,"#8b6fb0"]);
+  await f.op("restoreMovement",{history:uncolored.history});
+  // A later change to the same field rejects the stale receipt without changing anything.
+  await f.op("updateDecoration",{boardId,decorationId:title,patch:{x:41}});
   const changed = await board();
   await assert.rejects(f.op("restoreMovement",{history:again.history}),error => error.status === 409);
   assert.deepEqual(await board(),changed);

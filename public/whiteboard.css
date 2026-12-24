@@ -140,7 +140,7 @@ html[data-appearance="dark"] .workspace-board .workspace-decoration.decoration-t
 .workspace-decoration.whiteboard-container::before { content:''; position:absolute; inset:-5px 8px auto; height:8px; }
 .workspace-decoration.whiteboard-container[data-container-drop-target=ready] { outline:3px solid var(--green); outline-offset:2px; }
 .workspace-decoration.whiteboard-container[data-container-drop-target=blocked] { outline:2px dashed var(--muted); outline-offset:2px; }
-.workspace-board .workspace-decoration.whiteboard-dragging { z-index:100002 !important; }
+.workspace-board #world .is-lifted { z-index:calc(100002 + var(--stack,1)) !important; }
 .workspace-board .workspace-decoration.whiteboard-sticker { display:grid; place-items:center; user-select:none; }
 .workspace-board .workspace-decoration.whiteboard-sticker.selected { z-index:10003 !important; }
 .whiteboard-sticker > .whiteboard-sticker-glyph {

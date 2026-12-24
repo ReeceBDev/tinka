@@ -12,10 +12,13 @@ export class HomeCanvas {
     try{this.mode=localStorage.getItem(this.key)|| (host.workspace.homeLayout?'canvas':'grid');}catch{}
     this.viewport=document.createElement('div');this.viewport.className='home-canvas-viewport';
     this.grid.before(this.viewport);this.viewport.append(this.grid);
-    this.controls=document.createElement('div');this.controls.className='home-canvas-controls';
-    this.controls.innerHTML='<div class="tk-seg" role="group" aria-label="Home layout"><button type="button" data-home-layout="grid">Grid</button><button type="button" data-home-layout="canvas">Canvas</button></div><button type="button" class="tk-btn tk-sm" data-home-undo disabled>Undo</button><button type="button" class="tk-btn tk-sm" data-home-redo disabled>Redo</button>';
-    host.toolbar.prepend(this.controls);
-    this.controls.onclick=e=>{const mode=e.target.closest('[data-home-layout]');if(mode)this.setMode(mode.dataset.homeLayout);if(e.target.closest('[data-home-undo]'))this.replay(false);if(e.target.closest('[data-home-redo]'))this.replay(true);};
+    this.controls=document.getElementById('home-layout');
+    this.controls.innerHTML='<div class="tk-msep"></div><div class="tk-seg" role="group" aria-label="Home layout"><button type="button" data-home-layout="grid">Grid</button><button type="button" data-home-layout="canvas">Canvas</button></div>';
+    this.controls.onclick=e=>{const mode=e.target.closest('[data-home-layout]');if(mode){document.getElementById('sort-menu').hidePopover();this.setMode(mode.dataset.homeLayout);}};
+    // Undo and Redo are for the arrangement, so they stand beside it and nowhere else.
+    this.steps=document.getElementById('home-history');
+    this.steps.innerHTML='<button type="button" class="tk-btn tk-sm" data-home-undo disabled>Undo</button><button type="button" class="tk-btn tk-sm" data-home-redo disabled>Redo</button>';
+    this.steps.onclick=e=>{if(e.target.closest('[data-home-undo]'))this.replay(false);if(e.target.closest('[data-home-redo]'))this.replay(true);};
     this.undo=[];this.redo=[];
     this.historyKey=`tinka/${host.config.workspaceId}/home-layout-history`;
     try{const history=JSON.parse(sessionStorage.getItem(this.historyKey));if(history?.version===1&&Array.isArray(history.undo)&&Array.isArray(history.redo)){this.undo=history.undo.slice(-50);this.redo=history.redo.slice(-50);}}catch{}
@@ -50,14 +53,13 @@ export class HomeCanvas {
     if(this.busy || this.drag)return;
     this.mode=mode==='canvas'?'canvas':'grid';
     try{localStorage.setItem(this.key,this.mode);}catch{}
-    this.render();this.host.syncSelection();
+    this.host.render();
   }
   paint() {
     const canvas=this.mode==='canvas';this.viewport.classList.toggle('is-canvas',canvas);
     this.grid.dataset.homeCanvas=String(canvas);
-    for(const button of document.querySelectorAll('.home-sort button')){button.disabled=canvas;button.title=canvas?'Choose Grid to sort boards':'';}
-    if(canvas)document.getElementById('sort-label').textContent='saved arrangement';
-    else document.getElementById('sort-label').textContent=SORT_LABELS[homeView.sort];
+    this.steps.hidden=!canvas||!this.host.shown?.length;
+    document.getElementById('sort-label').textContent=canvas?'Your arrangement':SORT_LABELS[homeView.sort];
     for(const card of this.cards()){
       const box=this.positions[card.dataset.homeBoard];
       card.style.cssText=canvas?`position:absolute;left:${box.x}px;top:${box.y}px;width:${box.width}px;height:${box.height}px`:'';
@@ -70,9 +72,8 @@ export class HomeCanvas {
       this.grid.style.width=`${Math.max(this.viewport.clientWidth,right+12)}px`;this.grid.style.height=`${bottom+220}px`;
     }else{this.grid.style.cssText='';this.grid.querySelector('.empty-card')?.removeAttribute('style');}
     for(const button of this.controls.querySelectorAll('[data-home-layout]'))button.setAttribute('aria-pressed',String(button.dataset.homeLayout===this.mode));
-    this.controls.querySelector('[data-home-undo]').disabled=this.busy || !this.undo.length;
-    this.controls.querySelector('[data-home-redo]').disabled=this.busy || !this.redo.length;
-    this.host.tagAges();
+    this.steps.querySelector('[data-home-undo]').disabled=this.busy || !this.undo.length;
+    this.steps.querySelector('[data-home-redo]').disabled=this.busy || !this.redo.length;
   }
   objects(){return this.editableCards().filter(card=>this.host.selected.has(card.dataset.homeItem)).map(card=>({id:card.dataset.homeBoard,box:this.positions[card.dataset.homeBoard]}));}
   arrangeButton(){return this.objects().length>=2?`<button type="button" class="tk-btn tk-sm" data-home-action="arrange" aria-haspopup="dialog" aria-expanded="false">${ARRANGE_ICON}<span>Arrange</span></button>`:'';}
@@ -155,7 +156,7 @@ export class HomeCanvas {
       if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='a'){e.preventDefault();this.host.setSelection(new Set(this.editableCards().map(card=>card.dataset.homeItem)));return;}
       const nativeControl=e.target.closest('button,a,summary,[role=button],[role=slider]');
       if(e.key==='Enter'&&nativeControl)return;
-      if(e.key==='Enter'&&this.host.selected.size===1){const card=this.editableCards().find(card=>this.host.selected.has(card.dataset.homeItem));if(card){e.preventDefault();card.querySelector('.board-link').click();}return;}
+      if(e.key==='Enter'&&this.host.selected.size===1){const card=document.querySelector(`main [data-home-item="${CSS.escape([...this.host.selected][0])}"]`);if(card){e.preventDefault();card.querySelector('.board-link,.place-go').click();}return;}
       if(nativeControl||this.mode!=='canvas'||e.metaKey||e.ctrlKey||e.altKey||this.busy||this.host.client.pendingWrites||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;
       const objects=this.objects();if(!objects.length)return;e.preventDefault();
       const step=e.shiftKey?10:1,dx=e.key==='ArrowLeft'?-step:e.key==='ArrowRight'?step:0,dy=e.key==='ArrowUp'?-step:e.key==='ArrowDown'?step:0,layout=copy(this.positions);

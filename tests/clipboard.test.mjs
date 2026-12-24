@@ -75,7 +75,7 @@ test("paste keeps copy-time arrangement and aliases after source moves, with ind
   assert.deepEqual(await f.snapshot(),after);
 });
 
-test("paste is one undo step with exact redo IDs, later review preserved, and copied boards stay off home",async t => {
+test("paste is one undo step with exact redo IDs, a later star preserved and a later note refusing it, and copied boards stay off home",async t => {
   const f = await fixture(t);
   const child = (await f.op("createBoard",{title:"Child",parentBoardId:f.source.boardId})).result;
   await f.op("reference",{itemIds:[f.first.itemId],targetBoardId:child.boardId});
@@ -90,6 +90,8 @@ test("paste is one undo step with exact redo IDs, later review preserved, and co
   assert.equal(copiedBoard.placements[0].itemId,pasted.result.itemIds[1]);
   assert.deepEqual(after.homeBoardIds,before.homeBoardIds);
   await f.op("review",{itemId:copiedOwner.id,patch:{note:"Written after paste",star:true}});
+  await assert.rejects(f.op("restoreMovement",{history:pasted.history}),{status:409,message:"Somebody has written a note on it since."});
+  await f.op("review",{itemId:copiedOwner.id,patch:{note:""}});
   const undo = await f.op("restoreMovement",{history:pasted.history});
   const undone = await f.snapshot();
   assert.deepEqual(undone.boards.find(b => b.id === f.target.boardId).placements,before.boards.find(b => b.id === f.target.boardId).placements);
@@ -99,7 +101,7 @@ test("paste is one undo step with exact redo IDs, later review preserved, and co
   const redone = await f.snapshot();
   assert.deepEqual(redone.boards.find(b => b.id === f.target.boardId).placements,after.boards.find(b => b.id === f.target.boardId).placements);
   assert.deepEqual(redone.boards.find(b => b.id === f.target.boardId).reviewOrder,after.boards.find(b => b.id === f.target.boardId).reviewOrder);
-  assert.equal(redone.items.find(i => i.id === copiedOwner.id).review.note,"Written after paste");
+  assert.equal(redone.items.find(i => i.id === copiedOwner.id).review.star,true);
 });
 
 test("malformed, foreign, missing-resource and overflowing clipboard payloads reject atomically",async t => {

@@ -23,6 +23,17 @@ export function containerPlacementIds(container) {
   return (container?.children || []).flatMap(child => child?.placementId ? [child.placementId] : []);
 }
 
+// Everything that moves on the screen with what is held: what stands in a held container, and
+// the arrows on those things, which would otherwise lie under it.
+export function travellingWith(board, {decorationIds = [], placementIds = []}) {
+  const decorations = new Set(expandContainerSelection(board.decorations,decorationIds)), placements = new Set(placementIds), inside = new Set();
+  for (const {id,container} of board.decorations) if (container && decorations.has(id))
+    for (const child of container.children) { inside.add(keyOf(child)); if (child?.placementId) placements.add(child.placementId); }
+  const on = end => inside.has(end?.placementId ? `placement:${end.placementId}` : `decoration:${end?.decorationId}`);
+  for (const line of board.decorations) if (line.type === 'line' && (on(line.from) || on(line.to))) decorations.add(line.id);
+  return {decorations,placements};
+}
+
 const keyOf = child => typeof child === 'string' ? `decoration:${child}` : `placement:${child.placementId}`;
 const memberKey = member => member.decorationId ? keyOf(member.decorationId) : keyOf(member);
 const refOf = child => typeof child === 'string' ? {decorationId:child} : child;

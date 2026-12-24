@@ -1015,6 +1015,10 @@
               "maxLength": 128
             },
             "minItems": 1
+          },
+          "includeNewer": {
+            "type": "boolean",
+            "description": "Set only after the user agreed: a refusal with NEWER_THINGS_HIDDEN said that this also deletes something from a newer Tinka that this version does not show."
           }
         },
         "required": [
@@ -3016,6 +3020,10 @@
             "type": "string",
             "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$",
             "maxLength": 128
+          },
+          "includeNewer": {
+            "type": "boolean",
+            "description": "Set only after the user agreed: a refusal with NEWER_THINGS_HIDDEN said that this also deletes something from a newer Tinka that this version does not show."
           }
         },
         "required": [
@@ -3436,6 +3444,10 @@
               "maxLength": 128
             },
             "description": "Optional drawn elements (decorations) on this board to delete in the same revision; one undo restores them with the placements."
+          },
+          "includeNewer": {
+            "type": "boolean",
+            "description": "Set only after the user agreed: a refusal with NEWER_THINGS_HIDDEN said that this also deletes something from a newer Tinka that this version does not show."
           }
         },
         "required": [
@@ -3529,7 +3541,7 @@
     },
     {
       "name": "workspace.update",
-      "description": "Register project-controlled named resource roots outside replaceable app metadata.",
+      "description": "Register project-controlled named resource roots outside replaceable app metadata. Folders are registered through the CLI only; over HTTP this saves homeBoardIds.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -4834,6 +4846,10 @@
             "type": "string",
             "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$",
             "maxLength": 128
+          },
+          "includeNewer": {
+            "type": "boolean",
+            "description": "Set only after the user agreed: a refusal with NEWER_THINGS_HIDDEN said that this also deletes something from a newer Tinka that this version does not show."
           }
         },
         "required": [

@@ -8,6 +8,7 @@ import {main} from '../cli.mjs';
 import {loadConfig} from '../lib/config.mjs';
 import {applyOperation} from '../lib/workspace.mjs';
 import {CLIPBOARD_MIME} from '../public/clipboard.js';
+import {savedOperation} from './tile-test-helpers.mjs';
 
 const {chromium} = await import(process.env.PLAYWRIGHT_MODULE ? pathToFileURL(process.env.PLAYWRIGHT_MODULE).href : 'playwright');
 const fixture = await mkdtemp(path.join(os.tmpdir(),'tinka-mixed-clipboard-'));
@@ -52,7 +53,7 @@ try {
     return {prevented:event.defaultPrevented,fields:Object.fromEntries([...transfer.types].map(name=>[name,transfer.getData(name)]))};
   },{type,fields});
   const commit = async (type, action) => {
-    const request = page.waitForResponse(r => r.url() === `${base}/api/operations` && r.request().postDataJSON()?.type === type);
+    const request = page.waitForResponse(r => r.url() === `${base}/api/operations` && savedOperation(r.request())?.type === type);
     await action();
     const response = await request, body = await response.json();
     assert.equal(response.status(),200,JSON.stringify(body)); assert.ok(body.history);

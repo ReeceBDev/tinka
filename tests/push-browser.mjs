@@ -1,4 +1,4 @@
-import {openItemDetails} from './tile-test-helpers.mjs';
+import {openItemDetails, savedOperation} from './tile-test-helpers.mjs';
 // Headless focused push evidence. No real project/browser/clipboard is used.
 import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
@@ -40,14 +40,14 @@ try{
  await page.waitForFunction(()=>document.querySelector('#board-title').textContent==='Queued through gesture');
  // Local canonical-review drafts remain unsaved through remote reconciliation.
  let reviewAttempts=0;
- await page.route('**/api/operations',route=>{if(route.request().postDataJSON()?.type==='review'){reviewAttempts++;return route.abort();}return route.continue();});
+ await page.route('**/api/operations',route=>{if(savedOperation(route.request())?.type==='review'){reviewAttempts++;return route.abort();}return route.continue();});
  await openItemDetails(card.locator('[data-item-controls]'));const note=page.locator('#workspace-item-controls [data-note]');await note.fill('Retain local review draft');await note.focus();await page.waitForTimeout(500);await page.locator('#workspace-item-controls [data-context-close]').click();await openItemDetails(card.locator('[data-item-controls]'));await note.focus();const attemptsBeforePush=reviewAttempts;
  await cli({type:'updateBoard',boardId:'live',patch:{title:'Review draft retained'}});await page.waitForTimeout(1200);assert.equal(await note.inputValue(),'Retain local review draft');
  await page.locator('#workspace-item-controls [data-context-close]').click();await page.waitForFunction(()=>document.querySelector('#board-title').textContent==='Review draft retained');
  await openItemDetails(card.locator('[data-item-controls]'));assert.equal(await page.locator('#workspace-item-controls [data-note]').inputValue(),'Retain local review draft');assert.equal(reviewAttempts,attemptsBeforePush,'remote refresh does not save local draft');
  const stored=JSON.parse(await main(['tools','call','item.get','--config',configPath,'--json','{"itemId":"html"}']));assert.equal(stored.review.note,'');await page.locator('#workspace-item-controls [data-context-close]').click();
  await card.locator('[data-open]').first().click();await page.locator('#reader-dialog').waitFor({state:'visible'});
- const reader=page.frameLocator('#active-reader').frameLocator('iframe');await reader.locator('#draft').fill('Keep mounted reader input');
+ const reader=page.frameLocator('#active-reader').frameLocator('iframe');await reader.locator('body').evaluate(()=>document.readyState==='complete'||new Promise(done=>addEventListener('load',()=>done(),{once:true})));await page.waitForTimeout(500);await reader.locator('#draft').fill('Keep mounted reader input');
  await page.evaluate(()=>window.retainedReader=document.querySelector('#active-reader'));
  await writeFile(path.join(assets,'index.html'),'<h1>Changed resource</h1><input id="draft" value="new resource">');
  await page.locator('#reader-update').waitFor({state:'visible'});assert.equal(await reader.locator('#draft').inputValue(),'Keep mounted reader input');assert.equal(await page.evaluate(()=>window.retainedReader===document.querySelector('#active-reader')),true);

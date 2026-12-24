@@ -189,6 +189,27 @@ try {
     await page.evaluate(()=>{let s='x'.repeat(1<<20),i=0;while(s.length){try{localStorage.setItem('fill'+i++,s);}catch{s=s.slice(0,s.length>>1);}}});
     await page.keyboard.type('Words without room');await toast(page).getByText(/no room left/).waitFor();
   });
+  await run('on Home a notice is at the bottom, and pressing one over a form leaves the form',async({url,context})=>{
+    const page=await context.newPage(),place=()=>page.evaluate(()=>{const r=document.querySelector('#workspace-toast').getBoundingClientRect();return {bottom:Math.round(innerHeight-r.bottom),off:Math.round(r.x+r.width/2-innerWidth/2)};});
+    const form=()=>page.evaluate(async()=>{const m=await import('/app/workspace.js');m.makeDialog('A form','<input name="a">',()=>{});m.toast('Ready.',{action:'Press',run(){}});});
+    for(const at of [new URL('/',url).href,url]){
+      await page.goto(at);await page.waitForTimeout(500);await form();assert.deepEqual(await place(),{bottom:25,off:0});
+      const box=await toast(page).getByRole('button').boundingBox(),dialog=page.locator('dialog.workspace-dialog[open]');
+      await page.mouse.click(box.x+5,box.y+5);await page.waitForTimeout(200);assert.equal(await dialog.count(),1,'the form stays');
+      await page.mouse.click(5,5);await dialog.waitFor({state:'hidden'});await toast(page).getByRole('button',{name:'Press'}).click();assert.equal(await toast(page).isVisible(),false);
+    }
+  });
+  await run('a notice is in front of an opened document, and its button works',async({id,open})=>{
+    const page=await open();await page.mouse.move(700,500);await page.keyboard.press('d');await page.locator('.workspace-card.doc-editing').waitFor();await page.waitForTimeout(500);await page.keyboard.type('Text');await page.waitForTimeout(1800);await page.keyboard.press('Escape');
+    const placement=(await getBoardSnapshot(config,id)).placements[0].id;await page.goto(`${base}/boards/${id}/#items/${placement}`);await page.reload();await page.locator('#reader-dialog').waitFor();await page.waitForTimeout(1500);
+    await page.frameLocator('#active-reader').frameLocator('.item-full-frame').getByRole('button',{name:/^Edit/}).first().click();await page.waitForTimeout(1200);
+    await page.evaluate(()=>{let s='x'.repeat(1<<20),i=0;while(s.length){try{localStorage.setItem('fill'+i++,s);}catch{s=s.slice(0,s.length>>1);}}});
+    await page.keyboard.type('Words without room');await toast(page).getByText(/no room left/).waitFor();
+    const front=()=>page.evaluate(()=>{const r=document.querySelector('#workspace-toast').getBoundingClientRect(),e=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return !!e?.closest('#workspace-toast')&&r.bottom<=innerHeight&&Math.abs(r.x+r.width/2-innerWidth/2)<2;});
+    assert.equal(await front(),true,'in front of the document');if(process.env.TINKA_EVIDENCE_DIR)await page.screenshot({path:path.join(process.env.TINKA_EVIDENCE_DIR,'notice-in-reader.png')});
+    await page.evaluate(async()=>{(await import('/app/workspace.js')).toast('Ready.',{action:'Press',run:()=>{window.pressed=true;}});});await toast(page).getByRole('button',{name:'Press'}).click();assert.equal(await page.evaluate(()=>window.pressed),true);
+    await page.evaluate(async()=>{(await import('/app/workspace.js')).toast('Still here');});await page.locator('#close-reader').click();await page.locator('#reader-dialog').waitFor({state:'hidden'});assert.equal(await toast(page).isVisible(),true,'also after closing');assert.equal(await front(),true);
+  });
   await run('document, reload before it saved',async({id,open,context})=>{
     const page=await open();await page.mouse.move(700,500);await page.keyboard.press('d');await page.locator('.workspace-card.doc-editing').waitFor();
     await page.waitForTimeout(500);await page.keyboard.type('Words in a document');await page.waitForTimeout(400);await page.reload();

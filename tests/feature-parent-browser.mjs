@@ -1,4 +1,4 @@
-import {openItemDetails} from './tile-test-helpers.mjs';
+import {openItemDetails, savedOperation} from './tile-test-helpers.mjs';
 import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
 import os from 'node:os';
@@ -34,20 +34,20 @@ try{
   await page.goto(base+'/');await page.locator('.board-card').first().waitFor();assert.equal(await page.locator('html').getAttribute('data-appearance'),'dark');
   await page.screenshot({path:path.join(evidence,'home-dark.png')});
   await page.goto(base+'/boards/round/?from=parent');await page.locator('.workspace-card').first().waitFor();
-  await page.locator(`[data-placement-select="${a.placementIds[0]}"]`).click();await page.getByRole('button',{name:'Show on parent…'}).click();
+  await page.locator(`[data-placement-select="${a.placementIds[0]}"]`).click();await page.locator('[data-selection-more]').click();await page.getByRole('menuitem',{name:'Show on parent…'}).click();
   const dialog=page.getByRole('dialog',{name:'Show on parent board'});await dialog.waitFor();
   assert.equal(await dialog.locator('[name=target]:checked').inputValue(),'parent');assert.equal(await dialog.getByRole('radio').count(),2);
   await dialog.getByRole('button',{name:'Close dialog'}).click();await dialog.waitFor({state:'hidden'});
-  await page.getByRole('button',{name:'Show on parent…'}).click();await dialog.waitFor();
-  let attemptId;const rejectWrite=route=>{const payload=route.request().postDataJSON();if(payload?.featureOnParent){attemptId=payload.operationId;return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Temporary save failure'})});}return route.continue();};
+  await page.locator('[data-selection-more]').click();await page.getByRole('menuitem',{name:'Show on parent…'}).click();await dialog.waitFor();
+  let attemptId;const rejectWrite=route=>{const payload=savedOperation(route.request());if(payload?.featureOnParent){attemptId=payload.operationId;return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Temporary save failure'})});}return route.continue();};
   await page.route('**/api/operations',rejectWrite);
   await dialog.getByRole('button',{name:'Show on parent',exact:true}).click();
   await dialog.getByRole('alert').filter({hasText:'Could not confirm the save'}).waitFor();
   assert.equal(await dialog.locator('[name=target]:checked').isDisabled(),true);
   assert.equal((await getBoardSnapshot(config,parent.boardId)).placements.some(p=>p.presentation?.featuredFrom),false);
   await page.unroute('**/api/operations',rejectWrite);
-  const retry=page.waitForResponse(r=>r.url().endsWith('/api/operations')&&r.request().postDataJSON()?.featureOnParent&&r.status()===200);
-  await dialog.getByRole('button',{name:'Show on parent',exact:true}).click();assert.equal((await retry).request().postDataJSON().operationId,attemptId);await dialog.waitFor({state:'hidden'});
+  const retry=page.waitForResponse(r=>r.url().endsWith('/api/operations')&&savedOperation(r.request())?.featureOnParent&&r.status()===200);
+  await dialog.getByRole('button',{name:'Show on parent',exact:true}).click();assert.equal(savedOperation((await retry).request()).operationId,attemptId);await dialog.waitFor({state:'hidden'});
   const after=await getBoardSnapshot(config,parent.boardId);const featured=after.placements.find(p=>p.presentation?.featuredFrom==='round');assert.ok(featured);assert.equal(featured.itemId,'design');assert.equal(featured.width,442);assert.equal(after.items.design.review.note,'A shared note');
   assert.deepEqual((await getBoardSnapshot(config,round.boardId)).placements,before.placements);
   await page.goto(base+'/boards/parent/');await page.locator(`[data-placement="${featured.id}"]`).waitFor();
@@ -61,7 +61,7 @@ try{
   await openItemDetails(card.locator('[data-item-controls]'));await page.locator('#workspace-item-controls textarea').waitFor();
   await page.screenshot({path:path.join(evidence,'item-controls-dark.png')});
   await page.locator('#workspace-item-controls textarea').fill('Reviewed on the parent board');
-  const save=page.waitForResponse(r=>r.url().endsWith('/api/operations')&&r.request().postDataJSON()?.type==='review'&&r.status()===200);
+  const save=page.waitForResponse(r=>r.url().endsWith('/api/operations')&&savedOperation(r.request())?.type==='review'&&r.status()===200);
   await page.locator('#workspace-item-controls textarea').press('Meta+Enter');await save;
   assert.equal((await getBoardSnapshot(config,round.boardId)).items.design.review.note,'Reviewed on the parent board');
   await page.locator('#workspace-item-controls [data-context-close]').click();
@@ -74,6 +74,6 @@ try{
   await page.setViewportSize({width:390,height:844});await page.screenshot({path:path.join(evidence,'parent-feature-narrow.png')});
   await op('remove',{boardId:round.boardId,placementIds:a.placementIds});await page.reload();
   await page.locator(`[data-placement="${featured.id}"] .workspace-feature-source`).filter({hasText:'Not currently in source'}).waitFor();
-  await page.goto(base+'/');assert.equal(await page.getByRole('combobox',{name:'Appearance'}).inputValue(),'light');
+  await page.goto(base+'/');assert.equal(await page.locator('#project-menu [data-appearance-set][aria-pressed=true]').getAttribute('data-appearance-set'),'light');
   assert.deepEqual(errors,[]);console.log(JSON.stringify({passed:true,evidence,checks:['system dark','multiple parents','cancel and failed-save recovery','feature a full-size shared item','source geometry preserved','shared note and comment editing','source and stale-membership links','unclipped numbered featured caption','light preference across Home and board','narrow layout'],errors}));
 }finally{await browser?.close();if(server)await closeAppServer(server);await rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});}

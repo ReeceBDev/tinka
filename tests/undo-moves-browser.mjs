@@ -27,19 +27,22 @@ try{
  const page=await (await browser.newContext({viewport:{width:1244,height:820},colorScheme:'light',reducedMotion:'reduce'})).newPage();page.on('pageerror',e=>errors.push(e.message));
  await page.goto(base+'/boards/u/',{waitUntil:'load'});await page.locator('.workspace-card').first().waitFor();await page.waitForTimeout(300);
  const saved=()=>page.evaluate(async()=>{const b=await (await fetch('/api/boards/u')).json();return {d:Object.fromEntries(b.decorations.map(d=>[d.id,{x:d.x,y:d.y,from:d.from,to:d.to}])),p:Object.fromEntries(b.placements.map(p=>[p.id,{x:p.x,y:p.y}]))};});
- const settle=()=>page.waitForTimeout(500);
+ // Wait for the save itself (Paste comes back), then for the board to take the answer in.
+ const settle=async()=>{await page.waitForTimeout(100);await page.waitForFunction(()=>document.getElementById('workspace-paste')?.disabled===false);await page.waitForTimeout(400);};
+ // What a check expects may take a moment to reach the disk; it must arrive exactly.
+ const arrives=async(read,done)=>{for(let n=0;n<100&&!done(JSON.stringify(read(await saved())));n++)await page.waitForTimeout(100);await settle();return read(await saved());};
  const drag=async(locator,dx=90,dy=70)=>{const box=await locator.boundingBox();const x=box.x+box.width/2,y=box.y+Math.min(18,box.height/2);
   await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+dx/2,y+dy/2,{steps:5});await page.mouse.move(x+dx,y+dy,{steps:5});await page.mouse.up();await settle();};
  const undoRedo=async(name,read)=>{
   const start=read(await saved());
   return {after:async()=>{
-   const moved=read(await saved());assert.notDeepEqual(moved,start,`${name}: the drag moved it`);checks++;
+   const moved=await arrives(read,now=>now!==JSON.stringify(start));assert.notDeepEqual(moved,start,`${name}: the drag moved it`);checks++;
    await page.keyboard.press('Meta+z');await settle();
-   assert.deepEqual(read(await saved()),start,`${name}: ⌘Z undoes the move`);checks++;
+   assert.deepEqual(await arrives(read,now=>now===JSON.stringify(start)),start,`${name}: ⌘Z undoes the move`);checks++;
    await page.keyboard.press('Meta+Shift+z');await settle();
-   assert.deepEqual(read(await saved()),moved,`${name}: ⇧⌘Z redoes it`);checks++;
+   assert.deepEqual(await arrives(read,now=>now===JSON.stringify(moved)),moved,`${name}: ⇧⌘Z redoes it`);checks++;
    await page.keyboard.press('Meta+z');await settle();
-   assert.deepEqual(read(await saved()),start,`${name}: and ⌘Z undoes it again`);checks++;
+   assert.deepEqual(await arrives(read,now=>now===JSON.stringify(start)),start,`${name}: and ⌘Z undoes it again`);checks++;
   }};
  };
  const deco=id=>page.locator(`[data-decoration="${id}"]`);

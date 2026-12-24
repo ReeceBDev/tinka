@@ -8,6 +8,7 @@ import os from 'node:os';
 import {pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
 import {main} from '../cli.mjs';
+import {savedOperation} from './tile-test-helpers.mjs';
 
 let assertions=0;
 const assert=Object.fromEntries(['ok','equal','notEqual','deepEqual','match'].map(name=>[name,(...args)=>{strict[name](...args);assertions++;}]));
@@ -36,7 +37,7 @@ try {
     const response=await fetch(base+'/api/operations',{method:'POST',headers:{'Content-Type':'application/json','x-tinka-workspace':cfg.workspaceId},body:JSON.stringify({type,...data,expectedRevision:before.revision,operationId:crypto.randomUUID()})});
     const body=await response.json();assert.equal(response.status,200,JSON.stringify(body));return body.result;
   };
-  await op('updateWorkspace',{patch:{resourceRoots:{assets:{path:'../assets'}}}});
+  await main(['workspace','op','--config',config,'--json',JSON.stringify({type:'updateWorkspace',patch:{resourceRoots:{assets:{path:'../assets'}}}})]);
   const source=await op('createBoard',{title:'Board commands'}),bid=source.boardId;
   const content={kind:'html',resource:{rootId:'assets',path:'reading.html'}};
   const first=await op('createItem',{boardId:bid,item:{title:'Reading one',content,review:{note:'Original one',star:true}},placement:{x:-70,y:-30,width:230,height:280,z:7,presentation:{mode:'panel',viewport:{width:240,height:250},paper:'#edf1e4'}}});
@@ -66,7 +67,7 @@ try {
     window.qaLoads=new WeakMap();document.addEventListener('load',e=>{if(e.target.tagName==='IFRAME')window.qaLoads.set(e.target,(window.qaLoads.get(e.target)||0)+1);},true);
   },{draftKey,drafts});
   page.on('pageerror',e=>errors.push(e.message));
-  page.on('request',r=>{if(!['GET','HEAD','OPTIONS'].includes(r.method()))writes.push({url:r.url(),method:r.method(),data:r.postDataJSON()});});
+  page.on('request',r=>{if(!['GET','HEAD','OPTIONS'].includes(r.method()))writes.push({url:r.url(),method:r.method(),data:savedOperation(r)});});
   const card=id=>page.locator(`[data-placement="${id}"]`),board=(state,id=bid)=>state.boards.find(b=>b.id===id);
   const arrangement=(state,id=bid)=>({placements:board(state,id).placements,reviewOrder:board(state,id).reviewOrder});
   const history=async()=>await page.evaluate(key=>JSON.parse(sessionStorage.getItem(key)||'{"undo":[],"redo":[]}'),historyKey);
@@ -82,7 +83,7 @@ try {
   };
   const clipboard=async type=>await page.evaluate(type=>{const transfer=new DataTransfer();const e=new ClipboardEvent(type,{clipboardData:transfer,bubbles:true,cancelable:true});document.body.dispatchEvent(e);const buffer=Object.fromEntries([...transfer.types].map(t=>[t,transfer.getData(t)]));window.qaBuffer=buffer;return {prevented:e.defaultPrevented,buffer};},type);
   const mutation=async(action,type='pastePlacements')=>{
-    const before=await snapshot(),start=writes.length,responsePromise=page.waitForResponse(r=>r.url()===base+'/api/operations'&&r.request().postDataJSON()?.type===type);
+    const before=await snapshot(),start=writes.length,responsePromise=page.waitForResponse(r=>r.url()===base+'/api/operations'&&savedOperation(r.request())?.type===type);
     await action();const response=await responsePromise,body=await response.json();assert.equal(response.status(),200,JSON.stringify(body));assert.ok(body.history);
     await settle();const after=await snapshot();assert.equal(after.revision,before.revision+1);assert.deepEqual(writes.slice(start).map(r=>r.data.type),[type]);
     receipts.push({type,revisionBefore:before.revision,revisionAfter:after.revision,result:body.result,history:body.history});
@@ -140,13 +141,13 @@ try {
   await replay(false);assert.deepEqual(arrangement(await snapshot()),arrangement(cutDuplicate.before),'First undo reverses duplicate rather than pending cut');
   // A denied transaction keeps the pending cut, selection and exact history.
   await select([ids[1]]);await clipboard('cut');const deniedCut=await page.evaluate(key=>localStorage.getItem(key),actualCutKey),deniedHistory=await history(),deniedState=await snapshot(),deniedSelected=await selected();
-  await page.route('**/api/operations',route=>route.request().postDataJSON()?.type==='pastePlacements'?route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({error:'QA concurrent edit'})}):route.continue());
-  const deniedResponse=page.waitForResponse(r=>r.url()===base+'/api/operations'&&r.request().postDataJSON()?.type==='pastePlacements');await page.keyboard.press('Meta+d');assert.equal((await deniedResponse).status(),409);await settle();await page.unroute('**/api/operations');
+  await page.route('**/api/operations',route=>savedOperation(route.request())?.type==='pastePlacements'?route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({error:'QA concurrent edit'})}):route.continue());
+  const deniedResponse=page.waitForResponse(r=>r.url()===base+'/api/operations'&&savedOperation(r.request())?.type==='pastePlacements');await page.keyboard.press('Meta+d');assert.equal((await deniedResponse).status(),409);await settle();await page.unroute('**/api/operations');
   assert.deepEqual(await history(),deniedHistory);assert.deepEqual(await selected(),deniedSelected);assert.equal(await page.evaluate(key=>localStorage.getItem(key),actualCutKey),deniedCut);assert.deepEqual(await snapshot(),deniedState);
   // While a duplicate is in flight, a different tab can establish a newer cut.
   const other=await context.newPage();await other.goto(base+`/boards/${bid}/`);await other.locator('#workspace-copy').waitFor({state:'attached'});
   let release,arrived;const arrival=new Promise(resolve=>{arrived=resolve;}),barrier=new Promise(resolve=>{release=resolve;});
-  await page.route('**/api/operations',async route=>{if(route.request().postDataJSON()?.type==='pastePlacements'){arrived();await barrier;}await route.continue();});
+  await page.route('**/api/operations',async route=>{if(savedOperation(route.request())?.type==='pastePlacements'){arrived();await barrier;}await route.continue();});
   const racePromise=mutation(()=>page.keyboard.press('Meta+d'));await arrival;
   assert.equal(await page.evaluate(()=>{const e=new KeyboardEvent('keydown',{key:'d',metaKey:true,bubbles:true,cancelable:true});document.getElementById('viewport').dispatchEvent(e);return e.defaultPrevented;}),true,'Busy duplicate owns the browser shortcut without another transaction');
   await other.locator(`[data-placement="${ids[0]}"] [data-placement-select]`).click();

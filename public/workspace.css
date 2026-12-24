@@ -421,8 +421,12 @@
   text-decoration: underline;
   cursor: pointer;
 }
+/* A popover, to be in front of an open dialog; the browser's own popover look is undone. */
 .workspace-toast {
   position: fixed;
+  inset: auto;
+  margin: 0;
+  border: 0;
   bottom: 25px;
   left: 50%;
   transform: translateX(-50%);
@@ -1563,8 +1567,9 @@ html[data-appearance="dark"] .board-miniature .workspace-cover-tile.mini-tile { 
 .board-collage:not(.board-miniature) > .workspace-cover-tile:nth-last-of-type(1) > .workspace-cover-fallback strong { -webkit-line-clamp: 1; }
 /* Markdown document cards: the page nearly meets the card edge (a 4px inset). */
 #world .workspace-panel:has(> .workspace-card-body > .workspace-document-excerpt-preview) > .workspace-card-body { padding: 0 4px 4px; }
-/* Arrange menu: align (6), distribute (2) and tidy, as compact icon buttons. */
-.arrange-menu { display: grid; gap: 6px; padding: 6px; z-index: 100020; overflow:auto; overscroll-behavior:contain; --arrange-control:36px; }
+/* Arrange menu: align (6), distribute (2) and tidy, as compact icon buttons. It floats and takes
+   the width of its buttons before it is measured; as a plain block it would be a row across the page. */
+.arrange-menu { position: fixed; top: 0; left: 0; width: max-content; max-width: calc(100vw - 16px); display: grid; gap: 6px; padding: 6px; z-index: 100020; overflow:auto; overscroll-behavior:contain; --arrange-control:36px; }
 .arrange-group { display: grid; grid-template-columns: repeat(6,var(--arrange-control)); gap: 2px; }
 .arrange-group > span { grid-column: 1 / -1; padding: 3px 4px 0; font-size: 12px; color: var(--muted); }
 .arrange-menu .arrange-item { display: grid; place-items: center; width: var(--arrange-control); height: var(--arrange-control); min-height: var(--arrange-control); padding: 0; border: 0; border-radius: var(--r-sm, 6px); background: transparent; color: var(--ink); }
@@ -1661,3 +1666,10 @@ body .canvas-footer .zoom-pill .comment-bar button { display: inline-flex; align
 #world .workspace-live-preview > .workspace-page-picture { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 #world .workspace-page-picture:not([src]) { visibility: hidden; }
 #world .workspace-live-preview > iframe.is-arriving { opacity: 0; }
+
+/* A name being changed where it stands (rename-board.js). */
+.rename-field{display:block;box-sizing:border-box;position:relative;z-index:3;width:100%;margin:-3px 0 -3px -5px;padding:2px 4px;border:1px solid var(--accent-ring);border-radius:var(--r-sm);background:var(--field);color:var(--ink);font:inherit;letter-spacing:inherit}
+.rename-field:is(:focus,:focus-visible){outline:none!important;box-shadow:0 0 0 3px var(--accent-soft)}
+#board-title{cursor:text;border-radius:var(--r-sm)}#board-title:focus-visible{outline:2px solid var(--accent-ring);outline-offset:3px}
+#canvas-header #board-title:has(input){overflow:visible}
+#board-title .rename-field{width:auto;field-sizing:content;min-width:12ch;max-width:min(60ch,100%);margin:-3px 0 -3px -5px}

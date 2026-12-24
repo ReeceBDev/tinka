@@ -51,14 +51,22 @@ export function keepTinkaFocus({ dialog, frame, stage }) {
     if (!active || active === document.body || dialog.contains(active)) return false;
     return !active.closest('dialog[open]') && !active.closest(':popover-open');
   };
+  // A browser forgets a page's field when the keyboard goes to another frame, so it is kept here.
+  const fields = new WeakMap();
   const reclaim = () => {
     if (!dialog.open || !(strayed() || (hold && inVisibleContent()))) return;
+    const taken = pageWithKeys();
+    if (taken?.element && taken.element !== taken.win.document.body) fields.set(taken.win, taken.element);
     const element = target();
     const quiet = element === last && lastQuiet;
     element.focus({ preventScroll: true });
     if (quiet) { element.setAttribute('data-pointer-focus', ''); lastQuiet = true; }
   };
   const later = () => setTimeout(reclaim, 0);
+  const give = win => {
+    const element = fields.get(win); win.focus();
+    if (element?.isConnected && win.document.activeElement !== element) element.focus({ preventScroll: true });
+  };
   const release = () => { hold = false; };
 
   let page = null; // Where in the content the keyboard was when the bar was pressed: {win, element}.
@@ -133,6 +141,13 @@ export function keepTinkaFocus({ dialog, frame, stage }) {
     doc[WATCHED] = true;
     win.addEventListener('pointerdown', release, true);
     win.addEventListener('focus', later, true);
+    // From here straight into a preview on the board behind: Tinka's own window is not told of that.
+    win.addEventListener('blur', event => {
+      if (event.target === win) setTimeout(() => { if (!hold && dialog.open && strayed() && !win.closed && element.isConnected) give(win); else reclaim(); }, 0);
+    });
+    const keep = () => { const active = doc.activeElement; if (active && active !== doc.body && active !== doc.documentElement) fields.set(win, active); };
+    keep(); doc.addEventListener('focusin', keep, true);
+    doc.addEventListener('focusout', () => setTimeout(() => { if (doc.hasFocus() && doc.activeElement === doc.body) fields.delete(win); }, 0), true);
     // Tinka replacing the content (a step, a version, Reload) while Tinka has focus.
     if (top) win.addEventListener('pagehide', () => {
       // The click was a step to other content: Tinka keeps the keys for the next one.
@@ -146,6 +161,37 @@ export function keepTinkaFocus({ dialog, frame, stage }) {
     doc.addEventListener('load', event => { if (event.target?.tagName === 'IFRAME') { watch(event.target, false); later(); } }, true);
     inside(doc);
   };
+  // A reload that comes back with the same page open gives that page the keyboard again, if it had it.
+  // As soon as the page is there, and not once the person has pressed or gone to anything of Tinka's.
+  const BEFORE = 'tinka/reader-keys';
+  let before = null;
+  try {
+    if (performance.getEntriesByType('navigation')[0]?.type === 'reload') before = sessionStorage.getItem(BEFORE);
+    sessionStorage.removeItem(BEFORE);
+  } catch {}
+  addEventListener('pagehide', () => {
+    try { if (dialog.open && document.activeElement === frame) sessionStorage.setItem(BEFORE, location.href); else sessionStorage.removeItem(BEFORE); } catch {}
+  });
+  if (before === location.href) {
+    const until = Date.now() + 30000;
+    const stop = () => { clearInterval(waiting); removeEventListener('pointerdown', stop, true); };
+    const waiting = setInterval(() => {
+      const active = strayed() ? null : document.activeElement; // A preview behind took it, not the person.
+      if (Date.now() > until || location.href !== before || active && ![document.body, stage, frame, dialog].includes(active)) { stop(); return; }
+      let win = null, doc = null;
+      try {
+        // Tinka's own page around the content comes first; the content is in a frame of it.
+        const content = dialog.open && frame.contentDocument?.querySelector('.item-full-frame');
+        if (!content) return;
+        doc = content.contentDocument; // None for another site's page, which can only be given the keys.
+        if (doc && (!doc.body || doc.URL === 'about:blank')) return;
+        win = content.contentWindow;
+      } catch { stop(); return; }
+      stop(); release();
+      if (pageWithKeys()?.win !== win) { if (doc) give(win); else win.focus(); } // Unless it took them itself, for a field of its own.
+    }, 50);
+    addEventListener('pointerdown', stop, true);
+  }
   frame.addEventListener('load', () => {
     arm();
     watch(frame, true);

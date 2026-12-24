@@ -8,6 +8,7 @@ import {main} from '../cli.mjs';
 import {loadConfig} from '../lib/config.mjs';
 import {applyOperation} from '../lib/workspace.mjs';
 import {createAppServer,closeAppServer} from '../server.mjs';
+import {savedOperation} from './tile-test-helpers.mjs';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE?pathToFileURL(process.env.PLAYWRIGHT_MODULE).href:'playwright');
 const fixture=await mkdtemp(path.join(os.tmpdir(),'tinka-feedback-ui-'));
 const evidence=process.env.TINKA_EVIDENCE_DIR||await mkdtemp(path.join(os.tmpdir(),'tinka-feedback-ui-evidence-'));
@@ -29,7 +30,7 @@ try{
  await page.locator('[data-item-feedback]').waitFor();
  // The vote button is on the card's hover bar, which takes pointer events only while the
  // card is hovered (or focused): point at the card, then at the button, as a person does.
- const viaPill=async selector=>{
+ const viaPill=async(selector,{mouse=false}={})=>{
    const button=page.locator(selector).first(),card=page.locator('.workspace-card').filter({has:button}).first();
    const box=await card.boundingBox(),view=await page.locator('#viewport').boundingBox();
    if(box.x<view.x||box.y<view.y||box.x+box.width>view.x+view.width||box.y+box.height>view.y+view.height)await card.scrollIntoViewIfNeeded();
@@ -37,6 +38,7 @@ try{
    await page.mouse.move(x,y,{steps:3});
    // A button covered by an open panel is reached from the keyboard instead (focus also shows the bar).
    const hit=await button.evaluate((el,{x,y})=>{const e=document.elementFromPoint(x,y);return el.contains(e);},{x,y});
+   if(mouse)assert.equal(hit,true,'a person can reach this button with the mouse');
    if(hit===true)await page.mouse.click(x,y);
    else{await button.evaluate(el=>el.focus({preventScroll:true}));await page.keyboard.press('Enter');}
  };
@@ -62,6 +64,16 @@ try{
  await composer.press('Control+Enter');assert.equal(attempts.length,0,'IME does not post');
  await composer.evaluate(el=>{el.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,repeat:true,bubbles:true}));});assert.equal(attempts.length,0,'repeat does not post');
  await composer.press('Control+Enter');await page.locator('.feedback-post-status[role=alert]').waitFor();assert.match(await composer.inputValue(),/arrows easier/);
+ // With the pointer over it, Post stays green and its label can be read, in light and in dark.
+ const wasDark=await page.evaluate(()=>document.documentElement.dataset.appearance);
+ for(const appearance of ['light','dark']){
+   await page.evaluate(value=>{document.documentElement.dataset.appearance=value;},appearance);await page.locator('[data-feedback-post]').hover();await page.waitForTimeout(250);
+   const over=await page.locator('[data-feedback-post]').evaluate(button=>{const rgb=value=>value.match(/[\d.]+/g).map(Number),light=([r,g,b])=>{const [x,y,z]=[r,g,b].map(v=>(v/=255)<=.04045?v/12.92:((v+.055)/1.055)**2.4);return .2126*x+.7152*y+.0722*z;};
+     const style=getComputedStyle(button),label=rgb(style.color),ground=rgb(style.backgroundColor),pair=[light(label),light(ground)].sort((a,b)=>b-a);return {hovered:button.matches(':hover'),label,ground,contrast:(pair[0]+.05)/(pair[1]+.05)};});
+   assert.equal(over.hovered,true);assert.ok((over.ground[3]??1)===1&&over.contrast>=4.5,`Post can be read under the pointer, ${appearance}: ${JSON.stringify(over)}`);
+   await page.screenshot({path:path.join(evidence,`post-hover-${appearance}.png`)});
+ }
+ await page.evaluate(value=>{if(value===undefined)delete document.documentElement.dataset.appearance;else document.documentElement.dataset.appearance=value;},wasDark);await page.mouse.move(2,2);
  await page.locator('[data-feedback-post]').click();await page.locator('.feedback-composer').evaluate(form=>form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
  await page.waitForFunction(()=>!document.querySelector('.feedback-composer').hasAttribute('aria-busy'));
  assert.equal(attempts.length,2,'button and shortcut share one pending guard');assert.equal(attempts[0],attempts[1],'failed retry retains operation identity');await page.unroute('**/api/operations',intercept);
@@ -129,6 +141,8 @@ try{
  await page.reload();await page.locator(`[data-comment-pin="${attached.id}"]`).waitFor();await assertPinTracks(attached,card);await assertPinTracks(decorated,shape);
  // During a real gesture the pin follows the temporary geometry before save.
  const dragBox=await card.boundingBox();await page.mouse.move(dragBox.x+dragBox.width*.75,dragBox.y+30);await page.mouse.down();await page.mouse.move(dragBox.x+dragBox.width*.75+70,dragBox.y+80,{steps:4});assert.ok(Math.abs((await card.boundingBox()).x-dragBox.x)>20);await assertPinTracks(attached,card);const moveSaved=page.waitForResponse(response=>response.url().endsWith('/api/operations')&&response.request().method()==='POST'),moveView=page.waitForResponse(response=>response.url().includes('/api/feedback?'));await page.mouse.up();await moveSaved;await (await moveView).finished();await page.evaluate(()=>new Promise(requestAnimationFrame));
+ // The board takes the next gesture once the last save and refresh are done (Paste comes back).
+ await page.waitForFunction(()=>document.getElementById('workspace-paste')?.disabled===false);
  const resize=await card.locator('[data-resize]').boundingBox();await page.mouse.move(resize.x+resize.width/2,resize.y+resize.height/2);await page.mouse.down();const widthBeforeResize=await card.evaluate(el=>parseFloat(el.style.width));await page.mouse.move(resize.x+resize.width/2+60,resize.y+resize.height/2+40,{steps:4});assert.ok(await card.evaluate((el,before)=>parseFloat(el.style.width)>before+20,widthBeforeResize));await assertPinTracks(attached,card);const resizeSaved=page.waitForResponse(response=>response.url().endsWith('/api/operations')&&response.request().method()==='POST');await page.mouse.up();await resizeSaved;
  await page.screenshot({path:path.join(evidence,'feedback-relative-wide.png')});
  await applyOperation(config,{type:'removeDecoration',boardId:board.boardId,decorationId:'feedback-shape'});
@@ -148,8 +162,13 @@ try{
  assert.ok(copied);assert.equal(copied.boards[child.boardId].decorations[0].text,'Retain this decoration');
  await viaPill(`[data-item-feedback="${item.itemId}"]`);await composer.fill('Original scoped draft');await viaPill(`[data-item-feedback="${child.itemId}"]`);await composer.fill('Child scoped draft');await viaPill(`[data-item-feedback="${item.itemId}"]`);assert.equal(await composer.inputValue(),'Original scoped draft');
  await page.reload();await viaPill(`[data-item-feedback="${item.itemId}"]`);assert.equal(await composer.inputValue(),'Original scoped draft','tab reload restores scoped draft');
- let release;const gate=new Promise(resolve=>{release=resolve;});const hold=async route=>{if(route.request().postDataJSON().type==='addComment')await gate;await route.continue();};await page.route('**/api/operations',hold);
- await composer.press('Control+Enter');await page.waitForFunction(()=>document.querySelector('.feedback-composer').getAttribute('aria-busy')==='true');await viaPill(`[data-item-feedback="${child.itemId}"]`);assert.equal(await composer.inputValue(),'Child scoped draft');release();await page.waitForFunction(()=>!document.querySelector('.feedback-composer').hasAttribute('aria-busy'));assert.equal(await composer.inputValue(),'Child scoped draft','other scope survives delayed successful post');await page.unroute('**/api/operations',hold);
+ let release;const gate=new Promise(resolve=>{release=resolve;});const hold=async route=>{if(savedOperation(route.request())?.type==='addComment')await gate;await route.continue();};await page.route('**/api/operations',hold);
+ // Since 1.2 Tinka holds keys such as Enter back during a save, so the other card is reached
+ // with the mouse. The board is moved first, until the open panel no longer covers that card.
+ {const card=await page.locator('.workspace-card').filter({has:page.locator(`[data-item-feedback="${child.itemId}"]`)}).boundingBox(),panel=await page.locator('.feedback-panel').boundingBox(),over=card.x+card.width+30-panel.x;
+  if(over>0){const view=await page.locator('#viewport').boundingBox();await page.mouse.move(view.x+view.width/3,view.y+view.height-60);await page.mouse.wheel(over,0);await page.waitForTimeout(300);}}
+ await composer.press('Control+Enter');await page.waitForFunction(()=>document.querySelector('.feedback-composer').getAttribute('aria-busy')==='true');
+ await viaPill(`[data-item-feedback="${child.itemId}"]`,{mouse:true});assert.equal(await composer.inputValue(),'Child scoped draft');release();await page.waitForFunction(()=>!document.querySelector('.feedback-composer').hasAttribute('aria-busy'));assert.equal(await composer.inputValue(),'Child scoped draft','other scope survives delayed successful post');await page.unroute('**/api/operations',hold);
  await page.screenshot({path:path.join(evidence,'feedback-draft-scopes.png')});
  assert.deepEqual(errors,[]);
  console.log(JSON.stringify({passed:true,threads:saved.threads.length+3,checks:'inline conversation, distinct ballot, vote replace/clear, multiline Enter, IME/repeat, failed retry identity, no duplicate post, retained scoped/reloaded drafts, delayed scope switch, comment/reply, resolve/reopen/filter, point, hide/show, reload persistence, 1440/390 layout, target point picking, target move/resize preview, detached fallback, HTTP/CLI read parity, child layout copy',evidence}));
