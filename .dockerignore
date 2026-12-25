@@ -1,0 +1,12 @@
+# Never bake local project state or development-only material into the image.
+.git
+design
+tinka/local
+tinka/packages
+node_modules
+tests
+docs
+examples
+handoffs
+*.log
+.deploy

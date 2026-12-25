@@ -1,3 +1,23 @@
+# tinka — divinearts hosting fork
+
+This is the ReeceBDev fork of [bladnman/tinka](https://github.com/bladnman/tinka)
+(upstream README below, unmodified). The fork carries ONLY what containerized,
+web hosting on the divinearts infrastructure requires; everything else tracks upstream:
+
+- `server.mjs` (grep `SERVER-HOSTING PATCH`): bind host + request-target Host/Origin
+  allow-list come from `TINKA_BIND_HOST` / `TINKA_PUBLIC_ORIGINS` (defaults keep upstream's
+  loopback-only behavior), `/healthz` alias answers the platform health contract with
+  `"status":"ok"`, and `APP_VERSION` overrides the reported version.
+- `deploy/` — compose + ports + entrypoint (law-11 heartbeat shim) for the
+  standard deployer chain (dev 8778 / pre-release 8779 / prod 8780).
+- `.woodpecker/pipeline.yaml` — build + push to registry.divinearts.co.uk.
+
+Upstream's local-canvas docs (README below, docs/, install.md) describe the
+per-project install; this instance skips the release-installer flow because the
+container IS the app.
+
+---
+
 # Tinka
 
 Tinka is a **free, project-local workspace for ideas, resources and experiments created with your AI agent**. Keep title-only ideas, notes, HTML, images, videos, documents, external links and live applications together. Arrange the same item on several boards, open its content or children, and collect review notes without moving its files. Existing design rounds and comparison readers remain supported.

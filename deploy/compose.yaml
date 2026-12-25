@@ -1,0 +1,34 @@
+# tinka runtime — deployed by the deploy-target as THREE coexisting projects
+# (the standard chain: dev on every dev-<sha8> push, pre-release on every
+# master-<sha8> push, prod by rbowen's promotion only). TAG + PORT are
+# injected by the deployer from THIS repo's deploy/ports.env.
+#
+# Boards live on the HOST at /home/rbowen/orchestra-boards/design/boards —
+# the Orchestra boards project (TINKA.md + tinka/project.json sit beside
+# them; the Tinka APP checkout is the separate fork at /home/rbowen/tinka),
+# bind-mounted read-write: the app stores boards, assets, handoffs and
+# .state/notes.json there. The host path carries an ACL for the engine uid
+# (u:prod-docker-service:rwX + default), same law as every engine-mounted
+# host path.
+#
+# Server binding: upstream Tinka binds 127.0.0.1 and answers only loopback
+# Host headers (DNS-rebinding guard). The fork patch (server.mjs, grep
+# SERVER-HOSTING PATCH) makes both configurable: TINKA_BIND_HOST opens the
+# listener inside the container, TINKA_PUBLIC_ORIGINS admits the public
+# name's Host/Origin. Upstream defaults stay loopback-only when unset.
+services:
+  app:
+    image: registry.divinearts.co.uk/tinka:${TAG:?set by deployer}
+    restart: unless-stopped
+    ports:
+      - "${PORT:?set by deployer}:8080"
+    environment:
+      TINKA_BIND_HOST: 0.0.0.0
+      # PORT is the deployer-selected published port (deploy/ports.env); the
+      # localhost entries keep the estate health check (`curl
+      # localhost:PORT/healthz`) inside upstream's Host allow-list.
+      TINKA_PUBLIC_ORIGINS: ${TINKA_PUBLIC_ORIGINS:-https://tinka.divinearts.co.uk,http://tinka.divinearts.co.uk},http://localhost:${PORT:-8080},http://127.0.0.1:${PORT:-8080}
+      HOUSE_CA: /certs/house-ca.crt
+    volumes:
+      - /srv/certs/global-heartbeat.crt:/certs/house-ca.crt:ro
+      - /home/rbowen/orchestra-boards/design/boards:/data/boards

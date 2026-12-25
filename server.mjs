@@ -55,8 +55,15 @@ async function requestJson(req){
   for await(const chunk of req){total+=chunk.length;if(total>1_000_000)throw new HttpError(413,'Request too large.');chunks.push(chunk);}
   try{return JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw new HttpError(400,'Invalid JSON.');}
 }
-const loopbackOrigins=server=>{const port=server.address()?.port;return new Set([`http://127.0.0.1:${port}`,`http://localhost:${port}`]);};
-// Every request must be addressed to this loopback listener by name. Binding to
+// SERVER-HOSTING PATCH (divinearts fork): the allowed request-target origins
+// come from TINKA_PUBLIC_ORIGINS (comma-separated, e.g.
+// "http://tinka.divinearts.co.uk") in addition to the loopback pair, so a
+// reverse proxy on a DNS name can serve this instance. The default stays
+// loopback-only; when the env var is unset this function returns exactly what
+// upstream returned.
+const publicOrigins=()=>String(process.env.TINKA_PUBLIC_ORIGINS||'').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
+const loopbackOrigins=server=>{const port=server.address()?.port;return new Set([`http://127.0.0.1:${port}`,`http://localhost:${port}`,...publicOrigins()]);};
+// Every request must be addressed to this listener by name. Binding to
 // 127.0.0.1 alone does not stop a page whose DNS name later resolves to
 // 127.0.0.1 (DNS rebinding) from reading boards, notes and paths.
 function checkHost(req,server){
@@ -64,7 +71,9 @@ function checkHost(req,server){
 }
 function checkWriteOrigin(req,server){
   const allowed=loopbackOrigins(server);
-  if(!allowed.has(`http://${req.headers.host}`)||req.headers.origin&&!allowed.has(req.headers.origin))throw new HttpError(403,'Cross-origin write denied.');
+  const host=`http://${String(req.headers.host||'').toLowerCase()}`;
+  const origin=req.headers.origin?String(req.headers.origin).toLowerCase():undefined;
+  if(!allowed.has(host)||origin&&!allowed.has(origin))throw new HttpError(403,'Cross-origin write denied.');
   if(req.headers['sec-fetch-site']==='cross-site')throw new HttpError(403,'Cross-origin write denied.');
 }
 async function checkWrite(req,server,config){
@@ -211,10 +220,12 @@ export function createAppServer(config,{updates=createUpdateService(config),runt
         const board=url.searchParams.get('board');if(board){if(!await loadGraphBoard(config,board,{versionStacks:false}))await boardDirectory(config.boardsRoot,board);}
         push.subscribe(req,res,board);return;
       }
-      if(pathname==='/api/health'&&method==='GET'){
+      // SERVER-HOSTING PATCH (divinearts fork): /healthz answers the same
+      // body — the platform health contract's canonical path (template/healthz.md).
+      if((pathname==='/api/health'||pathname==='/healthz')&&method==='GET'){
         const challenge=url.searchParams.get('challenge');
         const proof=runtimeToken&&/^[0-9a-f-]{36}$/.test(challenge||'')?{proof:runtimeProof(runtimeToken,{challenge,configPath:config.configPath})}:{};
-        sendJson(res,200,{app:'board-room',version:VERSION,configPath:config.configPath,boardsRoot:config.boardsRoot,projectLabel:config.projectLabel,workspaceId:config.workspaceId,port:server.address().port,url:`http://127.0.0.1:${server.address().port}/`,...proof});return;
+        sendJson(res,200,{app:'board-room',status:'ok',version:process.env.APP_VERSION||VERSION,configPath:config.configPath,boardsRoot:config.boardsRoot,projectLabel:config.projectLabel,workspaceId:config.workspaceId,port:server.address().port,url:`http://127.0.0.1:${server.address().port}/`,...proof});return;
       }
       if(pathname==='/api/config'&&method==='GET'){sendJson(res,200,publicConfig(config));return;}
       if(pathname==='/api/tools'&&method==='GET'){sendJson(res,200,listTools());return;}
@@ -382,7 +393,9 @@ export async function listen(config,{port=config.port,persist=false,samePortRetr
           const failed=error=>{server.off('listening',ready);reject(error);};
           const ready=()=>{server.off('error',failed);resolve();};
           server.once('error',failed);server.once('listening',ready);
-          server.listen(candidate,'127.0.0.1');
+          // SERVER-HOSTING PATCH (divinearts fork): bind host comes from
+          // TINKA_BIND_HOST (default unchanged: loopback only).
+          server.listen(candidate,process.env.TINKA_BIND_HOST||'127.0.0.1');
         });
         if(persist)await savePort(config,server.address().port);
         if(candidate!==port)server.portChange={from:port,to:server.address().port};
