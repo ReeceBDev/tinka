@@ -1,12 +1,14 @@
 # tinka pipeline — CI holds NOTHING (no secrets in this file): the docker
 # socket is mounted into the step by the agent; registry auth = the CI
 # engine's certs.d client cert (registry.divinearts.co.uk).
-# dev-<sha8> rolls the DEV env on 8778; master-<sha8> rolls PRE-RELEASE on
-# 8779 (pre is the published environment, the orchestra pattern). prod
-# (8780) moves only by rbowen's promotion — never by a branch push.
+# ONE branch (main) and ONE environment (pre-release on 8779) — rbowen's
+# order 2026-12-25: "pre-prod only, main branch only". The image tag stays
+# master-<sha8> because the deployer listener routes by tag prefix
+# (dev-* → dev, master-* → pre-release, :prod observed only) and this repo
+# no longer ships a dev or prod port, so no other env can roll.
 # Base image: node:22-slim — pre-pulled with retry (the proven pattern).
 when:
-  branch: [dev, master]
+  branch: [main]
 steps:
   push-image:
     image: docker:cli
@@ -30,16 +32,16 @@ steps:
           done
         }
         retry 3 docker pull node:22-slim
-        TAG=registry.divinearts.co.uk/tinka:${CI_COMMIT_BRANCH}-${CI_COMMIT_SHA:0:8}
+        TAG=registry.divinearts.co.uk/tinka:master-${CI_COMMIT_SHA:0:8}
         CACHE_REF=registry.divinearts.co.uk/ci-cache/tinka:${CI_COMMIT_BRANCH}
-        if docker buildx build --build-arg APP_VERSION=${CI_COMMIT_BRANCH}-${CI_COMMIT_SHA:0:8} \
+        if docker buildx build --build-arg APP_VERSION=master-${CI_COMMIT_SHA:0:8} \
              --cache-from type=registry,ref=$CACHE_REF \
              --cache-to type=registry,ref=$CACHE_REF,mode=max \
              -t "$TAG" .; then
           echo "buildx cache: restored/stored via $CACHE_REF"
         else
           echo "buildx cache path unavailable — plain docker build"
-          docker build --build-arg APP_VERSION=${CI_COMMIT_BRANCH}-${CI_COMMIT_SHA:0:8} \
+          docker build --build-arg APP_VERSION=master-${CI_COMMIT_SHA:0:8} \
             -t "$TAG" .
         fi
         retry 3 docker push "$TAG"
@@ -50,6 +52,6 @@ steps:
     commands:
       - |
         docker images --format '{{.Repository}}:{{.Tag}}' \
-          | grep -E '^registry\.divinearts\.co\.uk/tinka:(dev|master)-[0-9a-f]{8}$' \
-          | grep -v -e "registry.divinearts.co.uk/tinka:${CI_COMMIT_BRANCH}-${CI_COMMIT_SHA:0:8}" \
+          | grep -E '^registry\.divinearts\.co\.uk/tinka:master-[0-9a-f]{8}$' \
+          | grep -v -e "registry.divinearts.co.uk/tinka:master-${CI_COMMIT_SHA:0:8}" \
           | xargs -r docker rmi

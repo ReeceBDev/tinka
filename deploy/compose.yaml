@@ -1,7 +1,9 @@
-# tinka runtime — deployed by the deploy-target as THREE coexisting projects
-# (the standard chain: dev on every dev-<sha8> push, pre-release on every
-# master-<sha8> push, prod by rbowen's promotion only). TAG + PORT are
-# injected by the deployer from THIS repo's deploy/ports.env.
+# tinka runtime — deployed by the deploy-target as ONE project,
+# tinka-pre-release on 8779, rolled automatically by every master-<sha8>
+# image push; the CI pipeline cuts those from the main branch only
+# (rbowen's order 2026-12-25: "pre-prod only, main branch only" — the dev
+# 8778 and prod 8780 slots are dropped). TAG + PORT are injected by the
+# deployer from THIS repo's deploy/ports.env.
 #
 # Boards live on the HOST at /home/rbowen/orchestra-boards/design/boards —
 # the Orchestra boards project (TINKA.md + tinka/project.json sit beside

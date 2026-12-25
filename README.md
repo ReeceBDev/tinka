@@ -9,7 +9,9 @@ web hosting on the divinearts infrastructure requires; everything else tracks up
   loopback-only behavior), `/healthz` alias answers the platform health contract with
   `"status":"ok"`, and `APP_VERSION` overrides the reported version.
 - `deploy/` — compose + ports + entrypoint (law-11 heartbeat shim) for the
-  standard deployer chain (dev 8778 / pre-release 8779 / prod 8780).
+  standard deployer chain — PRE-RELEASE ONLY on 8779, cut from the main
+  branch (rbowen's order 2026-12-25: "pre-prod only, main branch only";
+  dev 8778 torn down, no prod slot).
 - `.woodpecker/pipeline.yaml` — build + push to registry.divinearts.co.uk.
 
 Upstream's local-canvas docs (README below, docs/, install.md) describe the
